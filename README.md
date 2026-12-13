@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="logo.jpg" alt="Megumi Whisper" width="240" />
+</p>
+
 # Megumi Whisper
 
 A voice companion bot for Discord. Join a voice channel, talk, and the bot listens, thinks, and answers out loud with an expressive voice. Everything is configured from a local control panel in your browser.
