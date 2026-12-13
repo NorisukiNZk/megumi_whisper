@@ -8,6 +8,8 @@ import shutil
 import time
 import webbrowser
 
+import aiohttp
+
 from aiohttp import web
 
 from bahasa import bahasa, t
@@ -38,20 +40,35 @@ SKEMA = [
         ("PANGGILAN", "Panggilan untukmu", "teks", "Nama yang dipakai bot untuk memanggil pemilik, misalnya Alex."),
         ("PEMILIK_ID", "ID Discord pemilik", "teks", "Terisi otomatis saat !masuk pertama kali."),
     ]),
+    ("percakapan", "Percakapan", "Seberapa alami alur ngobrolnya.", [
+        ("STREAM_SUARA", "Ngomong per kalimat", "saklar",
+         "Kalimat pertama langsung diucapkan sambil kalimat berikutnya dibuat. Lebih cepat, tapi memakai lebih banyak request suara."),
+        ("BISA_DISELA", "Bisa disela", "saklar",
+         "Berhenti bicara kalau kamu mulai ngomong. Pakai headset supaya suara bot tidak dianggap menyela."),
+        ("SELA_DETIK", "Lama bicara untuk menyela", "slider:0.3:2:0.1",
+         "Detik. Terlalu kecil = batuk atau suara kecil ikut menyela."),
+        ("JEDA_SELESAI", "Jeda selesai bicara", "slider:0.4:2.5:0.1",
+         "Detik diam sebelum ucapanmu dianggap selesai. Naikkan kalau kalimatmu sering terpotong."),
+    ]),
     ("ingatan", "Ingatan", "Berapa banyak obrolan sebelumnya yang diingat Megumi.", [
         ("JUMLAH_INGATAN", "Jumlah chat diingat", "slider:10:200:10",
          "Pesan terakhir yang dikirim ke otak. Makin banyak, makin lambat dan makin cepat kena limit."),
         ("INGAT_SEMUA", "Ingat semua", "saklar",
          "Kirim seluruh riwayat. Model lokal tetap dipotong otomatis supaya muat."),
+        ("RINGKAS_INGATAN", "Ringkasan jangka panjang", "saklar",
+         "Obrolan yang sudah keluar dari jumlah di atas diringkas jadi catatan, jadi hal penting tetap diingat tanpa bikin lambat."),
     ]),
     ("suara", "Suara", "Sumber suara dicoba berurutan: Gemini gratis, OpenRouter, lalu cadangan.", [
         ("SUARA_GEMINI", "Suara Gemini", "suara", "Dipakai juga untuk OpenRouter dan Chirp."),
+        ("TAWA_RVC", "Tawa & desah", "saklar",
+         "Matikan supaya bot tidak tertawa atau mendesah sama sekali. Berguna kalau tawa terdengar aneh setelah RVC."),
         ("GAYA_OTAK", "Gaya dari otak", "saklar",
          "ON = intonasi digabung gaya per balasan. OFF = selalu persis intonasi di bawah."),
         ("INTONASI", "Intonasi", "teks",
          "Gaya bicara tetap, bahasa Inggris lebih akurat. Contoh: soft, calm, slightly sleepy, gentle. "
          "Berlaku di Gemini 3.8 dan OpenRouter.", "penuh"),
         ("MODEL_SUARA", "Model suara Gemini gratis", "teks", "Dipisah koma, dicoba berurutan.", "penuh"),
+        ("OR_AKTIF", "Pakai OpenRouter", "saklar", "Matikan untuk hanya memakai suara gratis, tanpa menghapus key."),
         ("OR_KEY", "OpenRouter key", "rahasia", "Berbayar. Dipakai saat jatah gratis habis."),
         ("OR_MODEL", "Model OpenRouter", "teks", "Bawaan google/gemini-3.8-flash-lite-tts"),
         ("OR_VOICE", "Suara OpenRouter", "teks", "Samakan dengan Suara Gemini."),
@@ -66,7 +83,6 @@ SKEMA = [
     ]),
     ("rvc", "Voice changer", "Mengubah warna suara dengan model RVC.", [
         ("RVC_AKTIF", "RVC", "saklar", "Matikan tanpa menghapus path model."),
-        ("TAWA_RVC", "Tawa & desah", "saklar", "Matikan kalau tawa/desahan jadi bunyi aneh setelah RVC."),
         ("RVC_MODEL", "File model (.pth)", "teks", "", "penuh"),
         ("RVC_INDEX", "File index (.index)", "teks", "", "penuh"),
         ("RVC_PITCH", "Pitch", "slider:-12:12:1", "0 = sama. -12 = satu oktaf lebih rendah."),
@@ -74,6 +90,8 @@ SKEMA = [
         ("RVC_PROTECT", "Perlindungan napas & konsonan", "slider:0:0.5:0.01", "Naikkan kalau huruf s/t atau napas terdengar serak."),
         ("RVC_RMS", "Ikuti volume asli", "slider:0:1:0.05", "0 = ikut naik-turun suara asli, 1 = rata."),
         ("RVC_FILTER", "Perhalus nada", "slider:0:7:1", "Naikkan kalau nada kadang pecah atau meloncat."),
+        ("RVC_F0", "Metode baca nada", "segmen:rmvpe,rmvpe+,crepe,harvest,pm",
+         "rmvpe cepat dan umumnya bagus. Coba rmvpe+ atau crepe kalau nada kadang aneh. harvest lebih lambat.", "penuh"),
     ]),
     ("optimasi", "Optimasi RVC", "Pengolahan tambahan supaya hasil RVC lebih stabil.", [
         ("RAPI_MASUK", "Rapikan sebelum RVC", "saklar", "Samakan volume, potong hening di awal dan akhir."),
@@ -87,12 +105,25 @@ SKEMA = [
         ("MODEL_DENGAR", "Model", "segmen:tiny,base,small,medium,large-v3-turbo", "Ke kanan = lebih akurat, lebih berat.", "penuh"),
         ("TELITI_DENGAR", "Ketelitian", "segmen:1,2,3,4,5", "Tinggi = lebih teliti, sedikit lebih lambat."),
     ]),
+    ("akses", "Akses & grup", "Siapa yang boleh memakai bot, dan mode ngobrol bareng teman.", [
+        ("SIAPA_BOLEH", "Yang boleh !join", "segmen:everyone,owner,list",
+         "everyone = semua orang, owner = hanya pemilik, list = pemilik dan daftar di bawah."),
+        ("DAFTAR_IZIN", "Daftar ID yang diizinkan", "teks", "ID Discord dipisah koma.", "penuh"),
+        ("MODE_GRUP", "Mode grup", "saklar",
+         "Dengarkan semua orang di voice channel. Bot menjawab kalau namanya dipanggil. Ingatan dipakai bersama."),
+        ("LANJUT_DETIK", "Lanjut tanpa memanggil", "slider:0:60:5",
+         "Detik setelah bot menjawab, orang itu boleh lanjut tanpa menyebut nama."),
+        ("NAMA_PANGGIL", "Nama panggilan bot", "teks",
+         "Nama lain yang dianggap memanggil bot, dipisah koma. Contoh: megu, meg", "penuh"),
+    ]),
     ("discord", "Discord", "Koneksi bot ke Discord.", [
         ("DISCORD_TOKEN", "Token bot", "rahasia", "Setelah diganti, bot perlu dijalankan ulang."),
     ]),
 ]
 # Terjemahan Inggris untuk SKEMA (bawaan tampilan)
 SKEMA_EN = {
+    "percakapan": ("Conversation", "How natural the conversation flow feels."),
+    "akses": ("Access & group", "Who can use the bot, and chatting together with friends."),
     "otak": ("Brain", "The model that thinks up the bot's replies."),
     "karakter": ("Character", "Who the bot is, and who you are to it."),
     "ingatan": ("Memory", "How much of the past conversation the bot remembers."),
@@ -103,6 +134,17 @@ SKEMA_EN = {
     "discord": ("Discord", "The bot's Discord connection."),
 }
 BIDANG_EN = {
+    "STREAM_SUARA": ("Speak sentence by sentence", "Speaks the first sentence right away while the next one is made. Faster, but uses more voice requests."),
+    "BISA_DISELA": ("Can be interrupted", "Stops talking when you start speaking. Use headphones so the bot's own voice doesn't count as interrupting."),
+    "SELA_DETIK": ("Speech needed to interrupt", "Seconds. Too low = coughs or small noises interrupt too."),
+    "JEDA_SELESAI": ("End-of-speech pause", "Seconds of silence before your sentence counts as finished. Raise it if you get cut off."),
+    "RINGKAS_INGATAN": ("Long-term summary", "Messages beyond the count above are summarized into notes, so important things are remembered without slowing down."),
+    "RVC_F0": ("Pitch detection method", "rmvpe is fast and usually good. Try rmvpe+ or crepe if the pitch sometimes sounds off. harvest is slower."),
+    "SIAPA_BOLEH": ("Who can !join", "everyone = anyone, owner = owner only, list = owner and the IDs below."),
+    "DAFTAR_IZIN": ("Allowed IDs", "Discord IDs, comma separated."),
+    "MODE_GRUP": ("Group mode", "Listens to everyone in the voice channel. The bot answers when its name is called. Shared memory."),
+    "LANJUT_DETIK": ("Continue without calling", "Seconds after the bot answers when that person can keep talking without saying its name."),
+    "NAMA_PANGGIL": ("Bot nicknames", "Other names that count as calling the bot, comma separated. Example: megu, meg"),
     "LLM_MODEL": ("Brain model order", "Comma separated, tried from the left. Use lokal for llama.cpp. Example: gemini-3.5-flash-lite,gemini-3.8-flash"),
     "SUHU": ("Creativity", "Low = follows the personality more closely and consistently. High = freer and more varied."),
     "PENGINGAT": ("Personality reminder", "Reminds the personality on every reply so the bot stays in character."),
@@ -118,6 +160,7 @@ BIDANG_EN = {
     "GAYA_OTAK": ("Style from brain", "ON = intonation is combined with each reply's style. OFF = always exactly the intonation below."),
     "INTONASI": ("Intonation", "Fixed speaking style, English works best. Example: soft, calm, slightly sleepy, gentle. Applies to Gemini 3.8 and OpenRouter."),
     "MODEL_SUARA": ("Free Gemini voice models", "Comma separated, tried in order."),
+    "OR_AKTIF": ("Use OpenRouter", "Turn off to use free voices only, without removing the key."),
     "OR_KEY": ("OpenRouter key", "Paid. Used when the free quota runs out."),
     "OR_MODEL": ("OpenRouter model", "Default google/gemini-3.8-flash-lite-tts"),
     "OR_VOICE": ("OpenRouter voice", "Match the Gemini voice."),
@@ -130,7 +173,7 @@ BIDANG_EN = {
     "CADANGAN_LAJU": ("Backup speed", "Percent. Negative = slower."),
     "CADANGAN_NADA": ("Backup pitch", "Hz. Negative = lower."),
     "RVC_AKTIF": ("RVC", "Turn off without removing the model path."),
-    "TAWA_RVC": ("Laughs & sighs", "Turn off if laughs or sighs sound strange after RVC."),
+    "TAWA_RVC": ("Laughs & sighs", "Turn off so the bot never laughs or sighs. Useful if laughs sound strange after RVC."),
     "RVC_MODEL": ("Model file (.pth)", ""),
     "RVC_INDEX": ("Index file (.index)", ""),
     "RVC_PITCH": ("Pitch", "0 = same. -12 = one octave lower."),
@@ -208,7 +251,7 @@ async def mulai(b):
         nilai["RVC_PITCH"] = str(b.RVC_PITCH)
         nilai["RVC_INDEX_RATE"] = str(b.RVC_INDEX_RATE)
         nilai["RVC_PROTECT"], nilai["RVC_RMS"] = str(b.RVC_PROTECT), str(b.RVC_RMS)
-        nilai["RVC_FILTER"], nilai["TAWA_RVC"] = str(b.RVC_FILTER), b.TAWA_RVC
+        nilai["RVC_FILTER"] = str(b.RVC_FILTER)
         for k in ("RVC_AKTIF", "BANDINGKAN", "RAPI_MASUK", "RAPI_KELUAR", "PER_KALIMAT", "PENGINGAT"):
             nilai[k] = "ya" if getattr(b, k) else "tidak"
         nilai["SUHU"] = str(b.SUHU)
@@ -218,6 +261,17 @@ async def mulai(b):
         nilai["CADANGAN_LAJU"], nilai["CADANGAN_NADA"] = str(b.CADANGAN_LAJU), str(b.CADANGAN_NADA)
         nilai["PANGGILAN"], nilai["PEMILIK_ID"] = b.PANGGILAN, b.PEMILIK_ID
         nilai["BOT_NAMA"] = b.BOT_NAMA
+        jenis = {f[0]: f[2] for *_, isi in SKEMA for f in isi}
+        for k, j in jenis.items():
+            if k in RAHASIA or not hasattr(b, k) or k in ("SUARA", "SUARA_ID", "SUARA_EN"):
+                continue
+            v = getattr(b, k)
+            if j == "saklar":
+                nilai[k] = "ya" if v else "tidak"
+            elif isinstance(v, list):
+                nilai[k] = ",".join(v)
+            else:
+                nilai[k] = "" if v is None else (str(int(v)) if isinstance(v, float) and v.is_integer() and j.startswith("slider") and "." not in j else str(v))
         try:
             sifat = b.FILE_KEPRIBADIAN.read_text(encoding="utf-8-sig")
         except OSError:
@@ -294,8 +348,9 @@ async def mulai(b):
         gaya = str(data.get("gaya", "")).strip() or gaya
         async with b.kunci.setdefault(voice.guild.id, asyncio.Lock()):
             if b.BANDINGKAN and b.rvc_nyala():
-                if b.TAWA_RVC == "tidak":
+                if not b.TAWA_RVC:
                     isi = b.tanpa_tanda(isi)
+                    gaya = (gaya + ", " if gaya else "") + "no laughing, no sighing"
                 asli = await b.buat_suara(isi, bahasa, b.gaya_akhir(gaya))
                 ubah = asli + ".rvc"
                 shutil.copyfile(asli, ubah)
@@ -336,9 +391,28 @@ async def mulai(b):
         b.print(t("gui_rvc_reset_log"))
         return web.json_response({"pesan": t("gui_rvc_reset")})
 
+    biaya_cache = {"t": 0, "isi": None}
+
+    async def biaya(_):
+        isi = {"aktif": bool(b.OR_KEY), "balasan": b.OR_TERPAKAI}
+        if b.OR_KEY:
+            if time.monotonic() - biaya_cache["t"] > 60:
+                try:
+                    async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=10)) as s:
+                        async with s.get("https://openrouter.ai/api/v1/key",
+                                         headers={"Authorization": f"Bearer {b.OR_KEY}"}) as r:
+                            d = (await r.json()).get("data", {}) if r.status == 200 else {}
+                    biaya_cache.update(t=time.monotonic(), isi={
+                        "terpakai": d.get("usage"), "batas": d.get("limit"), "sisa": d.get("limit_remaining")})
+                except Exception:
+                    biaya_cache.update(t=time.monotonic(), isi=None)
+            if biaya_cache["isi"]:
+                isi.update(biaya_cache["isi"])
+        return web.json_response(isi)
+
     async def lupa(_):
         jumlah = 0
-        for f in b.FOLDER_DATA.glob("chat_*.json"):
+        for f in list(b.FOLDER_DATA.glob("chat_*.json")) + list(b.FOLDER_DATA.glob("notes_*.json")):
             f.unlink(missing_ok=True)
             jumlah += 1
         return web.json_response({"pesan": t("gui_forgot", n=jumlah)})
@@ -360,6 +434,7 @@ async def mulai(b):
     app.router.add_post("/api/tes", tes)
     app.router.add_post("/api/lupa", lupa)
     app.router.add_post("/api/reset_rvc", reset_rvc)
+    app.router.add_get("/api/biaya", biaya)
 
     port = int(os.getenv("GUI_PORT", "8000") or 8000)
     runner = web.AppRunner(app, access_log=None)
@@ -473,6 +548,15 @@ input[type=range]:focus{outline:none}input[type=range]:focus::-webkit-slider-thu
 .panel{border-bottom:3px solid var(--k);padding:24px}
 .panel h3{font:22px/1.1 var(--h);text-transform:uppercase;margin:0 0 16px}
 .panel .baris{display:flex;gap:8px;margin-top:16px;flex-wrap:wrap}
+.kartu2{display:grid;grid-template-columns:1fr 1fr;border:3px solid var(--k)}
+.kartu2>div{padding:12px 14px}.kartu2>div:first-child{border-right:3px solid var(--k)}
+.kartu2 b{display:block;font:11px var(--m);letter-spacing:2px;text-transform:uppercase}
+.kartu2 strong{display:block;font:700 18px/1.3 var(--m);margin-top:6px}
+.preset>div{display:grid;grid-template-columns:200px 1fr auto;gap:24px;align-items:center;padding:16px 24px;border-bottom:3px solid var(--k)}
+.preset>div:last-child{border-bottom:0}
+.preset strong{font:16px/1.2 var(--h);text-transform:uppercase}
+.preset p{margin:0;font-size:14px;line-height:1.5}
+@media (max-width:860px){.preset>div{grid-template-columns:1fr;gap:8px}}
 #log{background:var(--k);color:var(--w);font:12px/1.55 var(--m);padding:12px;height:340px;overflow:auto;white-space:pre-wrap;word-break:break-word}
 #limit .chip{margin:0 6px 6px 0}
 /* bilah simpan */
@@ -522,6 +606,10 @@ input[type=range]:focus{outline:none}input[type=range]:focus::-webkit-slider-thu
       <div class="baris"><button class="tbl utama" id="tes" data-t="play">Putar</button></div>
     </div>
     <div class="panel"><h3 data-t="limited">Model kena limit</h3><div id="limit"></div></div>
+    <div class="panel" id="p-biaya"><h3>OpenRouter</h3>
+      <div class="kartu2"><div><b data-t="or_used">Terpakai</b><strong id="o-pakai">-</strong></div>
+        <div><b data-t="or_left">Sisa batas key</b><strong id="o-sisa">-</strong></div></div>
+      <div class="bantu" id="o-balas"></div></div>
     <div class="panel"><h3>Log</h3><div id="log"></div></div>
     <div class="panel"><h3 data-t="memory">Ingatan</h3>
       <div class="bantu" style="margin:0 0 12px" data-t="memory_d">Menghapus semua riwayat obrolan dengan semua orang.</div>
@@ -548,7 +636,11 @@ const UI = {
     secret_set: "•••••• saved, leave empty to keep", secret_empty: "not set", save_failed: "Failed to save: ", failed: "Failed: ",
     loading: "loading", connecting: "connecting", not_voice: "not in voice", off: "off", on: "on", disabled: "disabled",
     bot_off: "bot offline", no_reply: "no reply yet", sec: " s", paid: "paid", no_expr: "no expression", free: "free",
-    resting: "models resting", all_ok: "all available", min: "min"},
+    resting: "models resting", all_ok: "all available", min: "min", presets: "Presets",
+    presets_d: "Fills in recommended settings. Review the orange fields, then Save. Keys, token, personality and model paths are never changed.",
+    apply: "Apply", preset_done: n => `Preset "${n}" filled in. Review, then Save.`,
+    or_used: "Used", or_left: "Key limit left", or_off: "Not set. Add an OpenRouter key in the Voice section.",
+    or_replies: n => `${n} paid voice replies since the bot started.`, or_nolimit: "no limit"},
   id: {lang: "Bahasa", sum: "Ringkasan", sum_d: "Keadaan bot saat ini. Diperbarui tiap 2 detik.", c_brain: "Otak", c_voice: "Suara",
     c_ears: "Telinga", c_limit: "Limit", test: "Tes suara", sentence: "Kalimat", style: "Gaya bicara",
     test_d: "Opsional, bahasa Inggris. Bot harus sudah !masuk. Memakai jatah suara.", play: "Putar",
@@ -562,8 +654,56 @@ const UI = {
     secret_set: "•••••• tersimpan, kosongkan kalau tidak diganti", secret_empty: "belum diisi", save_failed: "Gagal menyimpan: ", failed: "Gagal: ",
     loading: "memuat", connecting: "menghubungkan", not_voice: "tidak di voice", off: "mati", on: "nyala", disabled: "dimatikan",
     bot_off: "bot mati", no_reply: "belum ada balasan", sec: " detik", paid: "berbayar", no_expr: "tanpa ekspresi", free: "gratis",
-    resting: "model sedang istirahat", all_ok: "semua tersedia", min: "mnt"}
+    resting: "model sedang istirahat", all_ok: "semua tersedia", min: "mnt", presets: "Preset",
+    presets_d: "Mengisi setelan yang disarankan. Cek kolom oranye, lalu Simpan. Key, token, kepribadian, dan path model tidak pernah diubah.",
+    apply: "Pakai", preset_done: n => `Preset "${n}" terisi. Cek dulu, lalu Simpan.`,
+    or_used: "Terpakai", or_left: "Sisa batas key", or_off: "Belum diisi. Tambahkan OpenRouter key di bagian Suara.",
+    or_replies: n => `${n} balasan suara berbayar sejak bot dijalankan.`, or_nolimit: "tanpa batas"}
 };
+/* Preset hanya mengubah setelan perilaku. Key, token, kepribadian, dan path model tidak disentuh. */
+const PRESET = {
+  free: {OR_AKTIF: "tidak", STREAM_SUARA: "tidak", LLM_MODEL: "gemini-3.5-flash-lite,gemini-3.8-flash,gemini-4-hydrogen",
+    SUHU: "0.7", JUMLAH_INGATAN: "20", RINGKAS_INGATAN: "ya", MODEL_DENGAR: "small", TELITI_DENGAR: "3", JEDA_SELESAI: "0.8"},
+  fast: {OR_AKTIF: "ya", STREAM_SUARA: "ya", BISA_DISELA: "ya", LLM_MODEL: "gemini-3.5-flash-lite,gemini-3.8-flash",
+    SUHU: "0.7", JUMLAH_INGATAN: "20", MODEL_DENGAR: "base", ALAT_DENGAR: "cuda", TELITI_DENGAR: "1", JEDA_SELESAI: "0.6",
+    RVC_F0: "rmvpe", PER_KALIMAT: "tidak", RAPI_MASUK: "ya", RAPI_KELUAR: "ya"},
+  balanced: {OR_AKTIF: "ya", STREAM_SUARA: "ya", BISA_DISELA: "ya", SELA_DETIK: "0.6",
+    LLM_MODEL: "gemini-3.5-flash-lite,gemini-3.8-flash,gemini-4-hydrogen", SUHU: "0.7", JUMLAH_INGATAN: "30",
+    RINGKAS_INGATAN: "ya", MODEL_DENGAR: "small", ALAT_DENGAR: "cuda", TELITI_DENGAR: "3", JEDA_SELESAI: "0.8",
+    RVC_F0: "rmvpe", RVC_FILTER: "3", PER_KALIMAT: "tidak", RAPI_MASUK: "ya", RAPI_KELUAR: "ya"},
+  quality: {OR_AKTIF: "ya", STREAM_SUARA: "ya", BISA_DISELA: "ya", LLM_MODEL: "gemini-3.8-flash,gemini-3.5-flash-lite,gemini-4-hydrogen",
+    SUHU: "0.6", JUMLAH_INGATAN: "50", RINGKAS_INGATAN: "ya", MODEL_DENGAR: "medium", ALAT_DENGAR: "cuda",
+    TELITI_DENGAR: "4", JEDA_SELESAI: "0.9", RVC_F0: "rmvpe+", RVC_FILTER: "5", PER_KALIMAT: "tidak",
+    RAPI_MASUK: "ya", RAPI_KELUAR: "ya"},
+  nogpu: {STREAM_SUARA: "ya", LLM_MODEL: "gemini-3.5-flash-lite,gemini-3.8-flash,gemini-4-hydrogen", SUHU: "0.7",
+    JUMLAH_INGATAN: "20", MODEL_DENGAR: "base", ALAT_DENGAR: "cpu", TELITI_DENGAR: "2", JEDA_SELESAI: "0.8", RVC_AKTIF: "tidak"},
+};
+const PRESET_TEKS = {
+  en: {free: ["Free only", "No spending. Free Gemini voices, then the backup voice. Saves quota by not splitting sentences."],
+    fast: ["Fast", "Shortest wait. Fastest brain and light ears on the GPU, starts talking sentence by sentence."],
+    balanced: ["Balanced", "Recommended for most people. Good speed and quality with a GPU."],
+    quality: ["Best quality", "Smarter brain, more accurate ears, steadier voice changer. A bit slower, needs a decent GPU."],
+    nogpu: ["No GPU", "For laptops or PCs without an NVIDIA GPU. Ears on the CPU, voice changer off."]},
+  id: {free: ["Gratis saja", "Tanpa biaya. Suara Gemini gratis lalu suara cadangan. Hemat jatah karena tidak dipecah per kalimat."],
+    fast: ["Cepat", "Jeda paling singkat. Otak tercepat dan telinga ringan di GPU, mulai bicara per kalimat."],
+    balanced: ["Seimbang", "Disarankan untuk kebanyakan orang. Kecepatan dan kualitas pas dengan GPU."],
+    quality: ["Kualitas terbaik", "Otak lebih pintar, telinga lebih akurat, voice changer lebih stabil. Sedikit lebih lambat, butuh GPU yang lumayan."],
+    nogpu: ["Tanpa GPU", "Untuk laptop atau PC tanpa GPU NVIDIA. Telinga di CPU, voice changer mati."]},
+};
+function terapkanPreset(nama) {
+  let n = 0;
+  for (const [k, v] of Object.entries(PRESET[nama])) { const c = kontrolSemua[k]; if (c && c.pasang) { c.pasang(v); n++; } }
+  cek(); kabar(tr("preset_done", (PRESET_TEKS[bhs] || PRESET_TEKS.en)[nama][0]));
+}
+function bagianPreset(no) {
+  const teks = PRESET_TEKS[bhs] || PRESET_TEKS.en;
+  const grid = el("div", {className: "preset"}, Object.keys(PRESET).map(k => el("div", {},
+    el("strong", {textContent: teks[k][0]}), el("p", {textContent: teks[k][1]}),
+    el("button", {className: "tbl kedua kecil", type: "button", textContent: tr("apply"), onclick: () => terapkanPreset(k)}))));
+  return el("section", {className: "bagian", id: "b-preset"},
+    el("header", {}, el("i", {textContent: String(no).padStart(2, "0")}), el("h2", {textContent: tr("presets")}),
+      el("p", {textContent: tr("presets_d")})), grid);
+}
 const tr = (k, ...a) => { const v = (UI[bhs] || UI.en)[k]; return typeof v === "function" ? v(...a) : (v ?? k); };
 function terapkanBahasa() {
   document.documentElement.lang = bhs;
@@ -586,6 +726,7 @@ function kontrol(kunci, jenis, nilai, id) {
     const t = el("span", {className: "teks", textContent: c.checked ? "ON" : "OFF"});
     c.onchange = () => { t.textContent = c.checked ? "ON" : "OFF"; cek(); };
     c.ambil = () => c.checked ? "ya" : "tidak";
+    c.pasang = v => { c.checked = v === "ya"; t.textContent = c.checked ? "ON" : "OFF"; };
     return {node: el("label", {className: "saklar"}, c, el("span", {className: "rel"}), t), input: c};
   }
   if (jenis.startsWith("segmen:")) {
@@ -594,13 +735,16 @@ function kontrol(kunci, jenis, nilai, id) {
     opsi.forEach(o => { const b = el("button", {type: "button", textContent: o, className: o === pilih ? "pilih" : ""});
       b.setAttribute("role", "radio"); b.onclick = () => { pilih = o; [...w.children].forEach(x => x.className = x === b ? "pilih" : ""); cek(); };
       w.append(b); });
-    w.ambil = () => pilih; return {node: w, input: w};
+    w.ambil = () => pilih;
+    w.pasang = v => { if (!opsi.includes(v)) return; pilih = v; [...w.children].forEach(x => x.className = x.textContent === v ? "pilih" : ""); };
+    return {node: w, input: w};
   }
   if (jenis.startsWith("slider:")) {
     const [min, max, step] = jenis.slice(7).split(":");
     const r = el("input", {type: "range", id, min, max, step, value: nilai === "" ? 0 : nilai});
     const n = el("span", {className: "nilai", textContent: r.value});
     r.oninput = () => { n.textContent = r.value; cek(); }; r.ambil = () => r.value;
+    r.pasang = v => { r.value = v; n.textContent = r.value; };
     return {node: el("div", {className: "geser"}, r, n), input: r};
   }
   if (jenis === "suara") {
@@ -608,11 +752,13 @@ function kontrol(kunci, jenis, nilai, id) {
     if (nilai && !daftar.includes(nilai)) daftar.unshift(nilai);
     s.append(el("option", {value: "", textContent: tr("unused")}));
     daftar.forEach(v => s.append(el("option", {value: v, textContent: v})));
-    s.value = nilai; s.onchange = cek; s.ambil = () => s.value; return {node: s, input: s};
+    s.value = nilai; s.onchange = cek; s.ambil = () => s.value; s.pasang = v => { s.value = v; };
+    return {node: s, input: s};
   }
   const i = el("input", {id, value: nilai, type: jenis === "rahasia" ? "password" : "text", autocomplete: "off", spellcheck: false});
   if (jenis === "rahasia") i.placeholder = data.rahasia[kunci] ? tr("secret_set") : tr("secret_empty");
-  i.oninput = cek; i.ambil = () => i.value; return {node: i, input: i};
+  i.oninput = cek; i.ambil = () => i.value; i.pasang = v => { i.value = v; };
+  return {node: i, input: i};
 }
 const kontrolSemua = {};
 function bidang([kunci, label, jenis, ket, lebar]) {
@@ -637,7 +783,8 @@ function bagian(no, [id, judul, ket, isi], tambahan) {
 async function muat() {
   data = await (await fetch("/api/pengaturan")).json(); awal = {}; bhs = data.bahasa || "en"; terapkanBahasa();
   const f = $("#form"); f.innerHTML = "";
-  data.skema.forEach((s, i) => f.append(bagian(i + 1, s, s[0] === "karakter" ? grid => {
+  f.append(bagianPreset(1));
+  data.skema.forEach((s, i) => f.append(bagian(i + 2, s, s[0] === "karakter" ? grid => {
     const t = el("textarea", {id: "kepribadian", spellcheck: false, value: data.kepribadian});
     t.oninput = cek; t.ambil = () => t.value; kontrolSemua.__kepribadian = t; awal.__kepribadian = t.value;
     grid.append(el("div", {className: "bidang penuh", data: {kunci: "__kepribadian"}},
@@ -648,7 +795,7 @@ async function muat() {
       el("button", {className: "tbl kedua kecil", type: "button", textContent: tr("reset_btn"), onclick: resetRvc}),
       el("div", {className: "bantu", textContent: tr("reset_d")}))) : null)));
   const nav = $("#nav"); nav.innerHTML = "";
-  [["ringkasan", tr("sum")], ...data.skema.map(s => [s[0], s[1]])].forEach(([id, j], i) =>
+  [["ringkasan", tr("sum")], ["preset", tr("presets")], ...data.skema.map(s => [s[0], s[1]])].forEach(([id, j], i) =>
     nav.append(el("a", {href: "#b-" + id, data: {id}}, el("i", {textContent: String(i).padStart(2, "0")}), j)));
   cek(); amati();
 }
@@ -719,6 +866,14 @@ async function status() {
     log.textContent = s.log.join("\n"); if (bawah) log.scrollTop = log.scrollHeight;
   } catch (e) { ind("#i-bot", tr("bot_off"), "err"); }
 }
-muat(); status(); setInterval(status, 2000);
+async function biaya() {
+  try {
+    const d = await (await fetch("/api/biaya")).json(), uang = v => v == null ? "-" : "$" + Number(v).toFixed(3);
+    $("#o-pakai").textContent = d.aktif ? uang(d.terpakai) : "-";
+    $("#o-sisa").textContent = d.aktif ? (d.batas == null && d.terpakai != null ? tr("or_nolimit") : uang(d.sisa)) : "-";
+    $("#o-balas").textContent = d.aktif ? tr("or_replies", d.balasan) : tr("or_off");
+  } catch (e) {}
+}
+muat(); status(); biaya(); setInterval(status, 2000); setInterval(biaya, 30000);
 </script></body></html>
 """

@@ -11,12 +11,15 @@ Megumi Whisper runs on your own PC. The brain and the expressive voice use the G
 ## Features
 
 - **Talk in voice chat.** The bot hears you (Whisper), thinks (Gemini or a local llama.cpp model), and speaks back.
+- **Feels like a real conversation.** It starts speaking the first sentence while the rest is still being made, and stops talking when you interrupt.
 - **Follows your language.** Indonesian, Japanese, or English, depending on what you speak.
 - **Expressive voice.** Gemini TTS with a per-reply speaking style plus your own fixed intonation.
 - **Automatic fallback.** When a model hits its rate limit, the bot moves to the next brain or voice model by itself, ending with a paid OpenRouter fallback (optional) and a free backup voice.
 - **Voice changer (optional).** Run the reply through your own RVC model, with stability options.
 - **Personality you write.** Plain-text personality file, a reminder on every reply, adjustable creativity.
-- **Memory per user.** Each Discord account gets its own chat history. Choose how many messages the bot remembers.
+- **Memory per user.** Each Discord account gets its own chat history. Choose how many messages the bot remembers, and older chats are summarized into long-term notes.
+- **Group mode.** Listens to everyone in the voice channel and answers when its name is called.
+- **Access control.** Let everyone, only the owner, or a list of people use `!join`.
 - **Control panel.** `http://localhost:8000`: switches, sliders, voice test, rate-limit view, live log. Changes apply without restarting. English and Indonesian.
 
 ## How it works
@@ -32,7 +35,20 @@ Your voice ──► Whisper (local) ──► Brain (Gemini / llama.cpp) ──
 - **NVIDIA GPU recommended** for the voice changer and faster listening. Everything also works on CPU, just slower.
 - A **Discord bot** and a **Gemini API key** (free)
 
-## Quick start
+## Setup walkthrough
+
+### 0. Install the tools
+
+**Windows**
+
+1. **Python 3.10:** download the *Windows installer (64-bit)* from the [Python 3.10.11 page](https://www.python.org/downloads/release/python-31011/). On the first screen, tick **Add python.exe to PATH**, then **Install Now**. Check with `py -3.10 --version`.
+2. **FFmpeg:** open Command Prompt and run `winget install ffmpeg`. Close and reopen Command Prompt, then check with `ffmpeg -version`.
+3. **Git** (or GitHub Desktop): `winget install Git.Git`.
+4. **NVIDIA GPU (optional):** update your graphics driver so PyTorch can use CUDA.
+
+**Linux / macOS**
+
+Install Python 3.10, FFmpeg and Git with your package manager (for example `sudo apt install python3.10 python3.10-venv ffmpeg git`, or `brew install python@3.10 ffmpeg git`).
 
 ### 1. Create the Discord bot
 
@@ -70,6 +86,15 @@ Run `start.bat` (Windows) or `./start.sh`. The first start downloads the listeni
 
 In Discord, join a voice channel and type `!join`. Then just talk.
 
+### 5. First-time settings
+
+In the control panel:
+
+1. **Presets:** pick the one that matches your PC (see below), review the orange fields, then **Save**.
+2. **Character:** set **What to call you**, and edit the personality.
+3. **Voice:** pick a **Gemini voice** and use **Voice test → Play** to hear it in the voice channel.
+4. Optional: add an **OpenRouter key** so the bot never falls back to the flat backup voice when the free quota runs out.
+
 | Command | What it does |
 |---|---|
 | `!join` / `!masuk` | The bot joins your voice channel and listens to you |
@@ -77,6 +102,20 @@ In Discord, join a voice channel and type `!join`. Then just talk.
 | `!forget` / `!lupa` | Deletes your chat memory |
 
 The bot only listens to the person who typed `!join`. The first person to use `!join` is saved as the owner.
+
+## Recommended setups
+
+The **Presets** section in the control panel fills these in for you. Presets never touch your keys, token, personality or model paths, and they replace the **Brain model order** (re-add `lokal` if you use a local model).
+
+| Preset | Best for | What it sets |
+|---|---|---|
+| **Free only** | Spending nothing | Free Gemini voices then the backup voice, OpenRouter off, no sentence splitting (saves quota) |
+| **Fast** | The shortest wait | Fastest brain first, `base` ears on the GPU, sentence-by-sentence speech, quicker end-of-speech pause |
+| **Balanced** | Most people with an NVIDIA GPU | `small` ears on the GPU, three brains as fallback, 30 messages of memory plus long-term notes |
+| **Best quality** | A decent GPU, a little extra wait is fine | Smarter brain first, `medium` ears, `rmvpe+` pitch detection with more smoothing, 50 messages of memory |
+| **No GPU** | Laptops or PCs without NVIDIA | `base` ears on the CPU, voice changer off |
+
+Rough guide for the ears on a 6 GB GPU: `small` or `medium` on `cuda` both fit next to the voice changer. A local llama.cpp brain on the same GPU usually doesn't fit comfortably; move the ears to `cpu` or use a smaller ears model if you try it.
 
 ## Personality
 
@@ -88,12 +127,23 @@ On first start, `personality.example.txt` is copied to `personality.txt`. Edit i
 
 No model follows a personality perfectly every time, but clear, concrete descriptions get close.
 
+## Conversation, memory and groups
+
+All of these are in the control panel:
+
+- **Speak sentence by sentence.** The first sentence plays right away while the next one is generated. This roughly halves the wait before the bot starts talking, but uses more voice requests (it burns the free Gemini quota faster).
+- **Can be interrupted.** Start talking while the bot speaks and it stops to listen. Use headphones so the bot's own voice doesn't trigger it.
+- **End-of-speech pause.** How long you can pause before your sentence counts as finished.
+- **Long-term summary.** Messages that fall outside **Messages remembered** are summarized into short notes (stored in `data/notes_*.json`), so the bot keeps important facts without sending the whole history every time.
+- **Group mode.** The bot hears everyone in the channel (each Discord account separately) and answers when someone says its name or a nickname from **Bot nicknames**. After it answers, that person can keep talking for a few seconds without repeating the name. Group chats share one memory per server.
+- **Who can !join.** `everyone`, `owner`, or `list` (owner plus the Discord IDs you add).
+
 ## Voice sources and limits
 
 Voices are tried in this order:
 
 1. **Free Gemini TTS models.** Expressive. Each model has a small daily quota on the free tier (around 10 requests per model per day at the time of writing). Check yours on the [AI Studio rate limit page](https://aistudio.google.com/rate-limit).
-2. **OpenRouter (optional, paid).** Same Gemini voices, no daily cap. Add `OR_KEY` to use it. Very cheap for short replies.
+2. **OpenRouter (optional, paid).** Same Gemini voices, no daily cap. Add `OR_KEY` to use it. Very cheap for short replies. The control panel shows how much the key has used and how much of its limit is left.
 3. **Google Cloud Chirp 3 HD / ElevenLabs (optional).**
 4. **Backup voice (edge-tts).** Free and unlimited, but without expression.
 
@@ -104,6 +154,8 @@ The brain works the same way: put several models in **Brain model order** and th
 Put your own RVC model (`.pth` and optionally `.index`) in `models/rvc/`, then set the paths in the control panel, for example `models/rvc/voice.pth`. Turn it on or off with the **RVC** switch.
 
 Only use voices you have the right to use: your own, someone who gave you permission, or a model whose license allows it. Do not clone real people's voices without their consent.
+
+If the pitch sometimes sounds off, try another **Pitch detection method** (`rmvpe+` or `crepe`), raise **Pitch smoothing**, or lower **Similarity**. Calm, steady base voices convert most cleanly; whispery or breathy styles tend to cause artifacts.
 
 On GTX 16-series cards the voice changer automatically runs in full precision.
 
@@ -128,6 +180,14 @@ Put a `logo.png` or `logo.jpg` in the bot folder and it appears in the top-left 
 - The control panel only listens on `127.0.0.1`, so other devices on your network can't open it.
 - Never commit or share your `.env` file. It contains your tokens and keys.
 - The default personality tells the bot to take it seriously and point to real help if someone says they want to hurt themselves. Keep that kind of rule in your own personality.
+
+## Tips
+
+- **Use headphones.** Without them, the bot's voice can leak into your microphone and count as you interrupting it.
+- **Write the personality concretely.** "Short, calm replies, teases gently, never gets excited" works better than "nice and friendly". A few example lines in your own words help the most.
+- **Keep the intonation calm if you use RVC.** Whispery, breathy or sleepy styles are the hardest for the voice changer and cause most of the strange-sounding output.
+- **Watch the Overview and Log.** They show which brain answered, which voice source was used (free, paid or backup), and which models are rate-limited.
+- **Back up your personal files.** `.env`, `personality.txt`, `models/rvc/` and `data/` are not on GitHub, by design. Copy them somewhere safe now and then.
 
 ## Troubleshooting
 
