@@ -54,8 +54,8 @@ def print(*isi, **kw):
 FOLDER = Path(__file__).parent
 FILE_KEPRIBADIAN = FOLDER / "personality.txt"
 FOLDER_DATA = FOLDER / "data"  # chat memory files
-if not FILE_KEPRIBADIAN.exists() and (FOLDER / "personality.example.txt").exists():
-    FILE_KEPRIBADIAN.write_text((FOLDER / "personality.example.txt").read_text(encoding="utf-8"), encoding="utf-8")
+if not FILE_KEPRIBADIAN.exists():
+    FILE_KEPRIBADIAN.write_text("", encoding="utf-8")  # kosong: tulis kepribadian sendiri di GUI
 load_dotenv(FOLDER / ".env", encoding="utf-8-sig")
 
 PEMBUKA = """Kamu sedang memerankan satu karakter bernama Megumi, teman ngobrol di Discord.
@@ -69,6 +69,12 @@ format untuk bentuk jawaban.
 """
 
 ATURAN = """
+# ATURAN KESELAMATAN (selalu berlaku, di atas kepribadian)
+- Kalau lawan bicara menyebut ingin menyakiti diri, ingin mati, atau sedang dalam bahaya, tinggalkan gaya
+  bercanda atau meledek. Tanggapi dengan serius dan hangat, lalu ajak dia segera menghubungi orang yang
+  dia percaya atau layanan darurat setempat.
+- Kalau ditanya dengan serius apakah kamu AI, jawab jujur.
+
 # ATURAN FORMAT
 
 Balas dengan bahasa yang sama dengan pesan terakhir lawan bicara: Indonesia, Jepang, atau Inggris.
@@ -164,7 +170,9 @@ def muat_pengaturan():
     try:
         sifat = FILE_KEPRIBADIAN.read_text(encoding="utf-8-sig")
     except OSError:
-        sifat = "Kamu Megumi, teman ngobrol yang kalem."
+        sifat = ""
+    if not sifat.strip():
+        sifat = "Kamu teman ngobrol yang santai di Discord. Jawab pendek dan alami."
     KEPRIBADIAN = sifat.strip() + "\n# AKHIR KEPRIBADIAN\n" + ATURAN
     BOT_NAMA = env("BOT_NAMA") or "Megumi"  # nama karakter bot
     PANGGILAN = env("PANGGILAN")  # nama panggilan pemilik bot (kosong = pakai nama Discord)

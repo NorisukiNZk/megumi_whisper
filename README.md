@@ -91,7 +91,7 @@ In Discord, join a voice channel and type `!join`. Then just talk.
 In the control panel:
 
 1. **Presets:** pick the one that matches your PC (see below), review the orange fields, then **Save**.
-2. **Character:** set **What to call you**, and edit the personality.
+2. **Character:** set **What to call you**, and write the personality.
 3. **Voice:** pick a **Gemini voice** and use **Voice test → Play** to hear it in the voice channel.
 4. Optional: add an **OpenRouter key** so the bot never falls back to the flat backup voice when the free quota runs out.
 
@@ -119,13 +119,15 @@ Rough guide for the ears on a 6 GB GPU: `small` or `medium` on `cuda` both fit n
 
 ## Personality
 
-On first start, `personality.example.txt` is copied to `personality.txt`. Edit it in the control panel (**Character** section) or in any text editor. Tips:
+There is no default personality: you write your own. On first start an empty `personality.txt` is created; edit it in the control panel (**Character** section) or in any text editor. Tips:
 
-- Describe traits, way of talking, reply length, and limits in plain words.
+- Describe who the bot is, its traits, way of talking, reply length, and limits, in plain words (English or Indonesian).
 - Add a few example lines in your own words. This helps the most.
 - Lower **Creativity** (around 0.5 to 0.6) for more consistent behavior.
 
 No model follows a personality perfectly every time, but clear, concrete descriptions get close.
+
+A built-in safety rule always applies on top of any personality: if someone says they want to hurt themselves or are in danger, the bot stops joking and encourages them to reach out to someone they trust or local emergency services.
 
 ## Conversation, memory and groups
 
@@ -169,17 +171,13 @@ You can run the brain on your own GPU with [llama.cpp](https://github.com/ggml-o
 
 A 4B model fits on a 6 GB GPU, but sharing the GPU with Whisper and RVC can make everything slower. Small models also follow the personality less closely.
 
-## Custom logo
-
-Put a `logo.png` or `logo.jpg` in the bot folder and it appears in the top-left of the control panel. Logo files are ignored by git.
-
 ## Privacy and safety
 
 - **Chat memory is stored as plain text** in the `data/` folder on the PC running the bot. Whoever runs the bot can read the chats of everyone who talks to it. Tell your friends.
 - **Gemini free tier:** Google may use free-tier prompts and responses to improve its products, and human reviewers may read them. Don't share very sensitive information, or use a paid tier or a local model.
 - The control panel only listens on `127.0.0.1`, so other devices on your network can't open it.
 - Never commit or share your `.env` file. It contains your tokens and keys.
-- The default personality tells the bot to take it seriously and point to real help if someone says they want to hurt themselves. Keep that kind of rule in your own personality.
+- A built-in safety rule makes the bot take it seriously and point to real help if someone says they want to hurt themselves, whatever personality you write.
 
 ## Tips
 
@@ -202,7 +200,7 @@ Put a `logo.png` or `logo.jpg` in the bot folder and it appears in the top-left 
 
 ## Disclaimer
 
-Megumi Whisper is an independent open-source project. "Megumi" is used as a common Japanese given name. This project is not affiliated with, endorsed by, or connected to any anime, novel, studio, or publisher. The default personality is original. Don't add copyrighted characters, images, or voices you don't have rights to.
+Megumi Whisper is an independent open-source project. "Megumi" is used as a common Japanese given name. This project is not affiliated with, endorsed by, or connected to any anime, novel, studio, or publisher. Don't add copyrighted characters, images, or voices you don't have rights to.
 
 `edge-tts` uses an unofficial Microsoft endpoint that may change or stop working at any time.
 
