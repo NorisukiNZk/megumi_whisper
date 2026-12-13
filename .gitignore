@@ -1,0 +1,31 @@
+# Secrets
+.env
+
+# Python
+venv/
+.venv/
+__pycache__/
+*.pyc
+
+# Personal data
+data/
+personality.txt
+
+# Models (downloaded automatically or added by you)
+models/rvc/*
+!models/rvc/README.md
+rmvpe.pt
+hubert*/
+*.pth
+*.index
+*.gguf
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Custom local logo (shown in the control panel, never committed)
+logo.png
+logo.jpg
+logo.jpeg
+logo.webp
