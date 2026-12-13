@@ -24,8 +24,3 @@ hubert*/
 .DS_Store
 Thumbs.db
 
-# Custom local logo (shown in the control panel, never committed)
-logo.png
-logo.jpg
-logo.jpeg
-logo.webp
