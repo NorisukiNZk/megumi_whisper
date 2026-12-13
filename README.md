@@ -11,7 +11,8 @@ Megumi Whisper runs on your own PC. The brain and the expressive voice use the G
 ## Features
 
 - **Talk in voice chat.** The bot hears you (Whisper), thinks (Gemini or a local llama.cpp model), and speaks back.
-- **Feels like a real conversation.** It starts speaking the first sentence while the rest is still being made, and stops talking when you interrupt.
+- **Feels like a real conversation.** It starts speaking the first sentence while the rest is still being made, says "hmm" while it thinks, stops when you interrupt (and remembers what it was saying), and keeps what you say while it's thinking.
+- **Feels alive.** Knows the time, notices when you sound quieter or faster than usual, can see what you're playing on Discord, joins and greets you when you enter voice, and starts a conversation after a long silence.
 - **Follows your language.** Indonesian, Japanese, or English, depending on what you speak.
 - **Expressive voice.** Gemini TTS with a per-reply speaking style plus your own fixed intonation.
 - **Automatic fallback.** When a model hits its rate limit, the bot moves to the next brain or voice model by itself, ending with a paid OpenRouter fallback (optional) and a free backup voice.
@@ -54,7 +55,8 @@ Install Python 3.10, FFmpeg and Git with your package manager (for example `sudo
 
 1. Open the [Discord Developer Portal](https://discord.com/developers/applications) and create an application.
 2. **Bot** tab: turn on **Message Content Intent**, then **Reset Token** and copy the token.
-3. **OAuth2 → URL Generator**: tick **bot**, then the permissions **View Channels**, **Send Messages**, **Read Message History**, **Connect**, **Speak**. Open the generated link and add the bot to your server. Administrator is not needed.
+3. Optional: also turn on **Presence Intent** if you want the bot to know what you're playing or listening to.
+4. **OAuth2 → URL Generator**: tick **bot**, then the permissions **View Channels**, **Send Messages**, **Read Message History**, **Connect**, **Speak**. Open the generated link and add the bot to your server. Administrator is not needed.
 
 ### 2. Get a Gemini API key
 
@@ -94,12 +96,13 @@ In the control panel:
 2. **Character:** set **What to call you**, and write the personality.
 3. **Voice:** pick a **Gemini voice** and use **Voice test → Play** to hear it in the voice channel.
 4. Optional: add an **OpenRouter key** so the bot never falls back to the flat backup voice when the free quota runs out.
+5. Check **System check** in the Overview. Every red item tells you what's missing (hover it for the fix).
 
 | Command | What it does |
 |---|---|
 | `!join` / `!masuk` | The bot joins your voice channel and listens to you |
 | `!leave` / `!keluar` | The bot leaves |
-| `!forget` / `!lupa` | Deletes your chat memory |
+| `!forget` / `!lupa` | Deletes your chat memory (in group mode, the owner also clears the group's memory) |
 
 The bot only listens to the person who typed `!join`. The first person to use `!join` is saved as the owner.
 
@@ -129,6 +132,19 @@ No model follows a personality perfectly every time, but clear, concrete descrip
 
 A built-in safety rule always applies on top of any personality: if someone says they want to hurt themselves or are in danger, the bot stops joking and encourages them to reach out to someone they trust or local emergency services.
 
+## Human touch
+
+These make the bot feel less like a bot. All are in the control panel (**Human touch** section):
+
+- **Spontaneous reactions.** Right after you finish talking, the bot says a short reaction that fits what you said: "hmm..." for a question, "oh, I see..." for a story, "huh?" for something surprising. Then the real answer continues without repeating it. The clips are generated once in its own voice and saved in `data/filler/`. Changing the voice changer settings only re-runs RVC on the saved clips, so it doesn't use any voice quota. They're never made from the flat backup voice. Turn it off or set how often it happens.
+- **Start talking after silence.** After the chosen number of seconds of silence, the bot starts a light conversation on its own, sometimes asking about something from its memory notes. Once per silence; set it to 0 to turn it off.
+- **Auto join & leave.** When the owner (or someone on the allowed list) joins a voice channel, the bot joins too and says hi. If the person it's talking with moves to another channel, it follows. It leaves when everyone is gone.
+- **Knows the time.** The bot knows the day and time on the PC running it.
+- **Reads your tone.** The bot compares how loud and how fast you speak with your usual and gets a hint like "speaking more quietly than usual".
+- **Knows your Discord activity.** The bot knows if you're playing a game or listening to Spotify. Turn on **Presence Intent** in the Developer Portal first, then turn this on and restart the bot.
+
+The bot also follows built-in conversation rules: it doesn't talk like an assistant, varies reply length, doesn't always end with a question, and when it's interrupted it reacts first ("huh, yeah?") before deciding whether to finish what it was saying.
+
 ## Conversation, memory and groups
 
 All of these are in the control panel:
@@ -136,7 +152,7 @@ All of these are in the control panel:
 - **Speak sentence by sentence.** The first sentence plays right away while the next one is generated. This roughly halves the wait before the bot starts talking, but uses more voice requests (it burns the free Gemini quota faster).
 - **Can be interrupted.** Start talking while the bot speaks and it stops to listen. Use headphones so the bot's own voice doesn't trigger it.
 - **End-of-speech pause.** How long you can pause before your sentence counts as finished.
-- **Long-term summary.** Messages that fall outside **Messages remembered** are summarized into short notes (stored in `data/notes_*.json`), so the bot keeps important facts without sending the whole history every time.
+- **Long-term summary.** Messages that fall outside **Messages remembered** are summarized into short notes (stored in `data/notes_*.json`), so the bot keeps important facts without sending the whole history every time. You can read and fix the notes in the **Memory** section.
 - **Group mode.** The bot hears everyone in the channel (each Discord account separately) and answers when someone says its name or a nickname from **Bot nicknames**. After it answers, that person can keep talking for a few seconds without repeating the name. Group chats share one memory per server.
 - **Who can !join.** `everyone`, `owner`, or `list` (owner plus the Discord IDs you add).
 
@@ -193,9 +209,10 @@ A 4B model fits on a 6 GB GPU, but sharing the GPU with Whisper and RVC can make
 |---|---|
 | `ffmpeg was not found` | Install FFmpeg and restart the terminal (or the PC). |
 | `numpy.dtype size changed` | `venv\Scripts\python -m pip install numpy==1.26.4` |
-| `PrivilegedIntentsRequired` | Turn on **Message Content Intent** in the Developer Portal. |
+| `PrivilegedIntentsRequired` | Turn on **Message Content Intent** in the Developer Portal. If you turned on **Knows your Discord activity**, also turn on **Presence Intent** (or turn the setting off). |
 | Control panel won't open (port in use) | Another copy of the bot may still be running. Close it, or set `GUI_PORT=8001`. |
 | Bot freezes when you click the console window (Windows) | Fixed in the code: logging runs on its own thread. Use the control panel log instead of selecting text in the console. |
+| The bot answers things nobody said ("thanks for watching") | That's the listening model hearing noise. Known phrases like that are filtered out automatically. If it still happens, use headphones or raise **End-of-speech pause** a little. |
 | Replies are slow | Put a fast model first (`gemini-3.5-flash-lite`), use `small` or `base` for the ears, and avoid running a local model on the same small GPU. |
 
 ## Disclaimer

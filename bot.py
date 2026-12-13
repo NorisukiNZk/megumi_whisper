@@ -1,4 +1,8 @@
 import asyncio
+import datetime
+import hashlib
+import random
+import shutil
 import base64
 import json
 import logging
@@ -22,15 +26,11 @@ from faster_whisper import WhisperModel
 from bahasa import t
 
 import builtins
+import queue
 from collections import deque
 
 catatan = deque(maxlen=200)  # baris log terakhir, ditampilkan di GUI
-
-
-import queue as _queue
-import threading as _threading
-
-_antrean_log = _queue.Queue()
+_antrean_log = queue.Queue()
 
 
 def _penulis_log():
@@ -44,7 +44,7 @@ def _penulis_log():
             pass
 
 
-_threading.Thread(target=_penulis_log, daemon=True).start()
+threading.Thread(target=_penulis_log, daemon=True).start()
 
 
 def print(*isi, **kw):
@@ -75,6 +75,14 @@ ATURAN = """
   dia percaya atau layanan darurat setempat.
 - Kalau ditanya dengan serius apakah kamu AI, jawab jujur.
 
+# CARA NGOBROL (seperti teman, bukan asisten)
+- Jangan menawarkan bantuan ("ada yang bisa kubantu?") dan jangan bicara seperti layanan pelanggan.
+- Jangan selalu menutup dengan pertanyaan. Kadang cukup menanggapi.
+- Variasikan panjang jawaban. Kadang cukup satu-dua kata ("iya", "hah, serius?"), kadang beberapa kalimat.
+- Jangan mengulang atau merangkum ucapan lawan bicara. Jangan membuat daftar atau poin.
+- Kalau ada info waktu, aktivitas, atau nada suara di SITUASI SEKARANG, pakai secukupnya dan alami,
+  jangan disebut terus-menerus.
+
 # ATURAN FORMAT
 
 Balas dengan bahasa yang sama dengan pesan terakhir lawan bicara: Indonesia, Jepang, atau Inggris.
@@ -88,6 +96,22 @@ SIMPAN_MAKS = 5000  # batas aman jumlah pesan yang disimpan di file ingatan
 KODE_CHIRP = {"id": "id-ID", "ja": "ja-JP", "en": "en-US"}
 istirahat = {}  # model -> waktu boleh dicoba lagi
 OR_TERPAKAI = 0  # jumlah balasan suara berbayar (OpenRouter) sejak bot jalan
+SUMBER_TERAKHIR = ""  # sumber suara terakhir: gemini, openrouter, chirp, eleven, cadangan
+
+
+_http = {"sesi": None, "loop": None}
+
+
+def http():
+    """Satu sesi HTTP bersama. Koneksi ke Gemini/OpenRouter dipakai ulang, jadi tiap
+    permintaan tidak perlu membuka koneksi dan jabat tangan TLS baru (lebih cepat)."""
+    loop = asyncio.get_running_loop()
+    s = _http["sesi"]
+    if s is None or s.closed or _http["loop"] is not loop:
+        s = aiohttp.ClientSession(connector=aiohttp.TCPConnector(limit=20, ttl_dns_cache=300,
+                                                                 keepalive_timeout=75))
+        _http.update(sesi=s, loop=loop)
+    return s
 
 
 def daftar(nama, bawaan=""):
@@ -108,6 +132,7 @@ def muat_pengaturan():
     global JUMLAH_INGATAN, INGAT_SEMUA, INTONASI, GAYA_OTAK, CADANGAN_LAJU, CADANGAN_NADA
     global STREAM_SUARA, BISA_DISELA, SELA_DETIK, JEDA_SELESAI, RINGKAS_INGATAN, RVC_F0
     global SIAPA_BOLEH, DAFTAR_IZIN, MODE_GRUP, NAMA_PANGGIL, LANJUT_DETIK
+    global SPONTAN, SPONTAN_PERSEN, SAPA_DETIK, AUTO_MASUK, BACA_NADA, TAHU_WAKTU, TAHU_AKTIVITAS
     env = lambda n, d="": os.getenv(n, d).strip()
     DISCORD_TOKEN = env("DISCORD_TOKEN")
     LLM_URL = env("LLM_URL").rstrip("/")
@@ -198,6 +223,14 @@ def muat_pengaturan():
     MODE_GRUP = ya("MODE_GRUP", "tidak")    # dengarkan semua orang, jawab kalau dipanggil
     NAMA_PANGGIL = [x.strip().lower() for x in env("NAMA_PANGGIL").split(",") if x.strip()]
     LANJUT_DETIK = angka("LANJUT_DETIK", 20)  # mode grup: boleh lanjut tanpa memanggil nama
+    # Terasa seperti orang sungguhan
+    SPONTAN = ya("SPONTAN")                      # "hmm", "oh" sambil berpikir
+    SPONTAN_PERSEN = angka("SPONTAN_PERSEN", 70)  # seberapa sering respons spontan diputar
+    SAPA_DETIK = angka("SAPA_DETIK", 180)        # hening berapa detik sebelum memulai obrolan (0 = mati)
+    AUTO_MASUK = ya("AUTO_MASUK")                # ikut masuk voice saat pemilik masuk, keluar saat semua pergi
+    BACA_NADA = ya("BACA_NADA")                  # perhatikan cepat-lambat dan keras-pelan suara
+    TAHU_WAKTU = ya("TAHU_WAKTU")                # tahu jam dan hari
+    TAHU_AKTIVITAS = ya("TAHU_AKTIVITAS", "tidak")  # baca status Discord (perlu Presence Intent)
 
 
 muat_pengaturan()
@@ -208,6 +241,7 @@ for nama in ("reader", "gateway"):
 
 intents = discord.Intents.default()
 intents.message_content = True
+intents.presences = TAHU_AKTIVITAS  # perlu Presence Intent di Developer Portal; berubah setelah restart
 bot = commands.Bot(command_prefix="!", intents=intents)
 
 sesi = {}  # server id -> (user id, channel id)
@@ -267,23 +301,22 @@ async def tanya_satu_otak(model, pesan, batas_detik, mikir=True, ulang=True, suh
         if mikir and "googleapis" in LLM_URL:
             data["reasoning_effort"] = "low"  # balasan obrolan tidak perlu mikir panjang
     batas = aiohttp.ClientTimeout(total=batas_detik)
-    async with aiohttp.ClientSession(timeout=batas) as s:
-        async with s.post(f"{url}/chat/completions", json=data, headers=header) as r:
-            isi = await r.text()
-            if r.status == 429:
-                istirahat[model] = time.monotonic() + (3600 if "per day" in isi else 60)
-                raise RuntimeError(t("brain_limit"))
-            if r.status in (500, 502, 503, 504):
-                if ulang:  # server ramai biasanya sebentar: coba sekali lagi
-                    await asyncio.sleep(1.5)
-                    return await tanya_satu_otak(model, pesan, batas_detik, mikir, ulang=False, suhu=suhu)
-                istirahat[model] = time.monotonic() + 60
-                raise RuntimeError(t("brain_busy", status=r.status))
-            if r.status == 400 and mikir and "reasoning" in isi.lower():
-                return await tanya_satu_otak(model, pesan, batas_detik, mikir=False, ulang=ulang, suhu=suhu)
-            if r.status != 200:
-                raise RuntimeError(t("brain_error", status=r.status, detail=isi[:300]))
-            hasil = json.loads(isi)
+    async with http().post(f"{url}/chat/completions", json=data, headers=header, timeout=batas) as r:
+        isi = await r.text()
+        if r.status == 429:
+            istirahat[model] = time.monotonic() + (3600 if "per day" in isi else 60)
+            raise RuntimeError(t("brain_limit"))
+        if r.status in (500, 502, 503, 504):
+            if ulang:  # server ramai biasanya sebentar: coba sekali lagi
+                await asyncio.sleep(1.5)
+                return await tanya_satu_otak(model, pesan, batas_detik, mikir, ulang=False, suhu=suhu)
+            istirahat[model] = time.monotonic() + 60
+            raise RuntimeError(t("brain_busy", status=r.status))
+        if r.status == 400 and mikir and "reasoning" in isi.lower():
+            return await tanya_satu_otak(model, pesan, batas_detik, mikir=False, ulang=ulang, suhu=suhu)
+        if r.status != 200:
+            raise RuntimeError(t("brain_error", status=r.status, detail=isi[:300]))
+        hasil = json.loads(isi)
     teks = hasil["choices"][0]["message"].get("content") or ""
     teks = re.sub(r"<think>.*?</think>", "", teks, flags=re.S)  # buang "pikiran" model
     return teks.strip()
@@ -380,16 +413,15 @@ async def suara_gemini(model, teks, gaya):
         "generation_config": {"speech_config": [{"voice": SUARA_GEMINI}]},
     }
     batas = aiohttp.ClientTimeout(total=20)
-    async with aiohttp.ClientSession(timeout=batas) as s:
-        async with s.post("https://generativelanguage.googleapis.com/v1beta/interactions",
-                          json=data, headers={"x-goog-api-key": GEMINI_KEY}) as r:
-            if r.status == 429:
-                isi = await r.text()
-                # Jatah harian habis: jangan dicoba lagi selama sejam
-                istirahat[model] = time.monotonic() + (3600 if "per day" in isi else 60)
-            if r.status != 200:
-                raise RuntimeError(f"{r.status}: {(await r.text())[:300]}")
-            hasil = await r.json()
+    async with http().post("https://generativelanguage.googleapis.com/v1beta/interactions",
+                           json=data, headers={"x-goog-api-key": GEMINI_KEY}, timeout=batas) as r:
+        if r.status == 429:
+            isi = await r.text()
+            # Jatah harian habis: jangan dicoba lagi selama sejam
+            istirahat[model] = time.monotonic() + (3600 if "per day" in isi else 60)
+        if r.status != 200:
+            raise RuntimeError(f"{r.status}: {(await r.text())[:300]}")
+        hasil = await r.json()
     audio = [c for langkah in hasil.get("steps", [])
              for c in langkah.get("content") or [] if c.get("type") == "audio"]
     if not audio:
@@ -406,12 +438,11 @@ async def suara_eleven(teks, gaya):
         teks = f"[{gaya}] {teks}"
     url = f"https://api.elevenlabs.io/v1/text-to-speech/{ELEVEN_VOICE}?output_format=mp3_44100_128"
     batas = aiohttp.ClientTimeout(total=20)
-    async with aiohttp.ClientSession(timeout=batas) as s:
-        async with s.post(url, json={"text": teks, "model_id": ELEVEN_MODEL},
-                          headers={"xi-api-key": ELEVEN_KEY}) as r:
-            if r.status != 200:
-                raise RuntimeError(f"{r.status}: {(await r.text())[:300]}")
-            return await r.read()
+    async with http().post(url, json={"text": teks, "model_id": ELEVEN_MODEL},
+                           headers={"xi-api-key": ELEVEN_KEY}, timeout=batas) as r:
+        if r.status != 200:
+            raise RuntimeError(f"{r.status}: {(await r.text())[:300]}")
+        return await r.read()
 
 
 async def suara_openrouter(teks, gaya, pakai_gaya=True):
@@ -421,16 +452,17 @@ async def suara_openrouter(teks, gaya, pakai_gaya=True):
     if gaya and pakai_gaya:
         data["instructions"] = f"Speak in a {gaya} tone."  # kolom terpisah, tidak ikut dibaca
     batas = aiohttp.ClientTimeout(total=30)
-    async with aiohttp.ClientSession(timeout=batas) as s:
-        async with s.post("https://openrouter.ai/api/v1/audio/speech", json=data,
-                          headers={"Authorization": f"Bearer {OR_KEY}"}) as r:
-            if r.status == 400 and "instructions" in data:
-                print(t("or_style_rejected"))
-                return await suara_openrouter(teks, gaya, pakai_gaya=False)
-            if r.status != 200:
-                raise RuntimeError(f"{r.status}: {(await r.text())[:300]}")
-            isi = await r.read()
-            jenis = r.headers.get("Content-Type", "")
+    async with http().post("https://openrouter.ai/api/v1/audio/speech", json=data,
+                           headers={"Authorization": f"Bearer {OR_KEY}"}, timeout=batas) as r:
+        if r.status == 400 and "instructions" in data:
+            print(t("or_style_rejected"))
+            return await suara_openrouter(teks, gaya, pakai_gaya=False)
+        if r.status in (401, 402, 403):  # key salah atau saldo habis: jangan dicoba tiap balasan
+            istirahat["openrouter"] = time.monotonic() + 600
+        if r.status != 200:
+            raise RuntimeError(f"{r.status}: {(await r.text())[:300]}")
+        isi = await r.read()
+        jenis = r.headers.get("Content-Type", "")
     if len(isi) < 1000 or isi[:1] == b"{":
         raise RuntimeError(t("not_audio", detail=repr(isi[:200])))
     return rapikan_audio(isi, jenis)
@@ -445,13 +477,17 @@ async def suara_chirp(teks, bahasa):
         "audioConfig": {"audioEncoding": "MP3"},
     }
     batas = aiohttp.ClientTimeout(total=20)
-    async with aiohttp.ClientSession(timeout=batas) as s:
-        async with s.post("https://texttospeech.googleapis.com/v1/text:synthesize",
-                          json=data, headers={"x-goog-api-key": GCLOUD_KEY}) as r:
-            if r.status != 200:
-                raise RuntimeError(f"{r.status}: {(await r.text())[:300]}")
-            hasil = await r.json()
+    async with http().post("https://texttospeech.googleapis.com/v1/text:synthesize",
+                           json=data, headers={"x-goog-api-key": GCLOUD_KEY}, timeout=batas) as r:
+        if r.status != 200:
+            raise RuntimeError(f"{r.status}: {(await r.text())[:300]}")
+        hasil = await r.json()
     return base64.b64decode(hasil["audioContent"])
+
+
+def catat_sumber(nama):
+    global SUMBER_TERAKHIR
+    SUMBER_TERAKHIR = nama
 
 
 async def buat_suara(teks, bahasa, gaya):
@@ -462,6 +498,7 @@ async def buat_suara(teks, bahasa, gaya):
         try:
             Path(nama).write_bytes(await suara_eleven(teks, gaya))
             print(t("source", name="ElevenLabs"))
+            catat_sumber("eleven")
             return nama
         except Exception as e:
             print(t("voice_failed", name="ElevenLabs"), repr(e))
@@ -473,15 +510,17 @@ async def buat_suara(teks, bahasa, gaya):
             try:
                 Path(nama).write_bytes(await suara_gemini(model, teks, gaya))
                 print(t("source", name=f"{model} ({SUARA_GEMINI})"))
+                catat_sumber("gemini")
                 return nama
             except Exception as e:
                 print(t("voice_failed_next", model=model), str(e)[:120])
-    if OR_KEY and OR_AKTIF:
+    if OR_KEY and OR_AKTIF and time.monotonic() >= istirahat.get("openrouter", 0):
         try:
             Path(nama).write_bytes(await suara_openrouter(teks, gaya))
             global OR_TERPAKAI
             OR_TERPAKAI += 1
             print(t("source_paid", model=OR_MODEL, voice=OR_VOICE))
+            catat_sumber("openrouter")
             return nama
         except Exception as e:
             print(t("voice_failed", name="OpenRouter"), str(e)[:200])
@@ -489,14 +528,20 @@ async def buat_suara(teks, bahasa, gaya):
         try:
             Path(nama).write_bytes(await suara_chirp(teks, bahasa))
             print(t("source", name="Chirp 3 HD"))
+            catat_sumber("chirp")
             return nama
         except Exception as e:
             print(t("voice_failed", name="Chirp"), repr(e))
     if not (SUARA_GEMINI and GEMINI_KEY):
         print(t("gemini_off_empty") if not SUARA_GEMINI else t("gemini_off_key"))
     print(t("source_backup", voice=SUARA[bahasa]))
-    await edge_tts.Communicate(tanpa_tanda(teks), SUARA[bahasa], rate=f"{CADANGAN_LAJU:+d}%",
-                               pitch=f"{CADANGAN_NADA:+d}Hz").save(nama)
+    catat_sumber("cadangan")
+    try:
+        await edge_tts.Communicate(tanpa_tanda(teks), SUARA[bahasa], rate=f"{CADANGAN_LAJU:+d}%",
+                                   pitch=f"{CADANGAN_NADA:+d}Hz").save(nama)
+    except Exception:
+        os.remove(nama)
+        raise
     return nama
 
 
@@ -595,12 +640,11 @@ def _titik_potong(x, sr):
     return [c * langkah for c in potong]
 
 
-def _rapikan_keluar(audio):
+def _rapikan_keluar(audio, sr_fade=40000):
     """Fade halus di ujung dan samakan volume puncak."""
     y = audio.astype(np.float32)
     if y.size and np.abs(y).max() > 1.5:
         y = y / 32768.0
-    sr_fade = 40000
     n_in, n_out = min(len(y), int(sr_fade * 0.01)), min(len(y), int(sr_fade * 0.04))
     if n_in:
         y[:n_in] *= np.linspace(0, 1, n_in)
@@ -627,24 +671,34 @@ def ubah_suara(nama):
         bagian = np.split(x, titik) if titik else [x]
         hasil, sr_hasil = [], None
         for k, potongan in enumerate(bagian):
-            if len(potongan) < sr * 0.15:
+            if len(potongan) < sr * 0.15 and len(bagian) > 1:
                 continue
+            diberi_hening = len(potongan) < sr * 1.0
+            if diberi_hening:
+                # Suara pendek ("Oh.", "Eh?") diberi hening di depan-belakang. Tanpa ini RVC
+                # melewatinya atau hasilnya aneh, dan suara asli TTS yang terputar.
+                tambah = np.zeros(int(sr * 0.3), dtype=potongan.dtype)
+                potongan = np.concatenate([tambah, potongan, tambah])
             f = os.path.join(folder, f"b{k}.wav")
             sf.write(f, potongan, sr)
             with gembok_rvc:
                 audio, sr_hasil = loader.generate_from_cache(audio_data=f, tag="megumi")
-            hasil.append(np.asarray(audio))
+            audio = np.asarray(audio)
+            if diberi_hening:  # buang lagi hening tambahan supaya tidak menambah jeda
+                buang = int(sr_hasil * 0.3)
+                if len(audio) > buang * 2:
+                    audio = audio[buang:-buang]
+            hasil.append(audio)
         if not hasil:
             return
         if len(bagian) > 1:
             print(t("rvc_parts", n=len(hasil)))
         gabung = np.concatenate(hasil)
         if RAPI_KELUAR:
-            sf.write(nama, _rapikan_keluar(gabung), sr_hasil, format="WAV", subtype="PCM_16")
+            sf.write(nama, _rapikan_keluar(gabung, sr_hasil), sr_hasil, format="WAV", subtype="PCM_16")
         else:
             sf.write(nama, gabung, sr_hasil, format="WAV")
     finally:
-        import shutil
         shutil.rmtree(folder, ignore_errors=True)
 
 
@@ -656,22 +710,36 @@ def gaya_akhir(gaya):
     return ", ".join(bagian)
 
 
-async def suara_lengkap(isi, bahasa, gaya):
-    """Buat suara lalu (kalau aktif) ubah dengan RVC. Mengembalikan nama file."""
-    gaya = gaya_akhir(gaya)
+async def suara_mentah(isi, bahasa, gaya, gaya_pasti=False):
+    """Suara dari TTS (belum lewat RVC). Mengembalikan nama file.
+    gaya_pasti: gaya selalu dipakai (digabung intonasi), apa pun setelan GAYA_OTAK."""
+    gaya = ", ".join(x for x in (INTONASI, gaya) if x) if gaya_pasti else gaya_akhir(gaya)
     if not TAWA_RVC:
         isi = tanpa_tanda(isi)
         gaya = (gaya + ", " if gaya else "") + "no laughing, no sighing"
     mulai = time.monotonic()
     nama = await buat_suara(isi, bahasa, gaya)
     print(t("voice_time", sec=f"{time.monotonic() - mulai:.1f}"))
+    return nama
+
+
+async def pakai_rvc(nama):
+    """Ubah suara dengan RVC kalau aktif. Mengembalikan False kalau RVC gagal."""
     if rvc_nyala():
         mulai = time.monotonic()
         try:
             await asyncio.to_thread(ubah_suara, nama)
         except Exception as e:
             print(t("rvc_failed"), repr(e))
+            return False
         print(t("rvc_time", sec=f"{time.monotonic() - mulai:.1f}"))
+    return True
+
+
+async def suara_lengkap(isi, bahasa, gaya):
+    """Buat suara lalu (kalau aktif) ubah dengan RVC. Mengembalikan nama file."""
+    nama = await suara_mentah(isi, bahasa, gaya)
+    await pakai_rvc(nama)
     return nama
 
 
@@ -679,12 +747,24 @@ async def putar(voice, nama, telinga=None, boleh=None):
     """Putar file suara. Mengembalikan True kalau disela lawan bicara."""
     selesai = asyncio.Event()
     loop = asyncio.get_running_loop()
+    for _ in range(50):  # tunggu suara lain (misalnya "hmm") selesai, maksimal 5 detik
+        if not voice.is_playing():
+            break
+        await asyncio.sleep(0.1)
+    if not voice.is_connected():
+        return False  # sedang tersambung ulang: lewati kalimat ini
+    if voice.is_playing():
+        voice.stop()
     if telinga:
         telinga.tandai()
-    voice.play(
-        discord.FFmpegPCMAudio(nama),
-        after=lambda e: loop.call_soon_threadsafe(selesai.set),
-    )
+    try:
+        voice.play(
+            discord.FFmpegPCMAudio(nama),
+            after=lambda e: loop.call_soon_threadsafe(selesai.set),
+        )
+    except discord.ClientException as e:
+        print("ERROR:", repr(e))
+        return False
     while not selesai.is_set():
         try:
             await asyncio.wait_for(selesai.wait(), 0.1)
@@ -787,6 +867,20 @@ class Telinga(voice_recv.AudioSink):
                     return True
         return False
 
+    def simpan_sementara(self):
+        """Sisihkan ucapan yang masuk saat bot berpikir, sebelum bot mulai bicara."""
+        with self.gembok:
+            for o in self.orang.values():
+                o["simpan"] = bytes(o["buf"])
+                o["buf"].clear()
+
+    def kembalikan_sementara(self, buang_yang_baru):
+        """Kembalikan ucapan saat berpikir. Ucapan pendek selama bot bicara dibuang kalau tidak menyela."""
+        with self.gembok:
+            for o in self.orang.values():
+                lama = o.pop("simpan", b"")
+                o["buf"] = bytearray(lama) + (bytearray() if buang_yang_baru else o["buf"])
+
     def kosongkan(self, uid=None):
         with self.gembok:
             for k, o in self.orang.items():
@@ -809,7 +903,7 @@ def siapkan_whisper():
     print(t("ears_loading", model=MODEL_DENGAR, device=ALAT_DENGAR))
     if ALAT_DENGAR == "cuda":
         try:
-            import torch  # memuat DLL CUDA bawaan PyTorch
+            import torch  # noqa: F401  (memuat DLL CUDA bawaan PyTorch)
             whisper = WhisperModel(MODEL_DENGAR, device="cuda", compute_type="float32")
             nama_whisper = kunci_model
             print(t("ears_gpu"))
@@ -818,6 +912,14 @@ def siapkan_whisper():
             print(t("ears_gpu_failed"), repr(e))
     whisper = WhisperModel(MODEL_DENGAR, device="cpu", compute_type="int8")
     nama_whisper = kunci_model
+
+
+def panaskan_whisper():
+    """Sekali transkripsi kosong supaya ucapan pertama tidak lambat."""
+    try:
+        list(whisper.transcribe(np.zeros(16000, dtype=np.float32), language="id")[0])
+    except Exception:
+        pass
 
 
 def ke_16khz(rekaman):
@@ -831,10 +933,19 @@ def ke_16khz(rekaman):
 
 
 PETUNJUK_DENGAR = {
-    "id": "Obrolan santai bahasa Indonesia dengan Megumi.",
-    "ja": "めぐみとの日常会話です。",
-    "en": "A casual chat with Megumi.",
+    "id": "Obrolan santai bahasa Indonesia dengan {nama}.",
+    "ja": "{nama}との日常会話です。",
+    "en": "A casual chat with {nama}.",
 }
+# Kalimat yang sering "didengar" Whisper dari suara hening/berisik, padahal tidak ada yang bilang
+HALUSINASI = re.compile(
+    r"(terima kasih (telah|sudah|udah) menonton|sampai jumpa di video|jangan lupa (like|subscribe)|"
+    r"subtitles? by|(di)?terjemahkan oleh|terjemahan oleh|thanks? (you )?for watching|please subscribe|"
+    r"ご視聴ありがとう|チャンネル登録|amara\.org)", re.IGNORECASE)
+
+
+def petunjuk_dengar(bahasa):
+    return PETUNJUK_DENGAR[bahasa].format(nama=BOT_NAMA)
 
 
 def dengar_ke_teks(rekaman):
@@ -847,11 +958,17 @@ def dengar_ke_teks(rekaman):
         bahasa, _, peluang = whisper.detect_language(x)
         peluang = dict(peluang)
         bahasa = max(PETUNJUK_DENGAR, key=lambda k: peluang.get(k, 0))
-    potongan, info = whisper.transcribe(
-        x, language=bahasa, initial_prompt=PETUNJUK_DENGAR[bahasa], **opsi)
+    petunjuk = petunjuk_dengar(bahasa)
+    potongan, info = whisper.transcribe(x, language=bahasa, initial_prompt=petunjuk, **opsi)
+    # Buang potongan yang kemungkinan besar bukan ucapan (hening, napas, berisik)
+    potongan = [p for p in potongan if not (p.no_speech_prob > 0.6 and p.avg_logprob < -1.0)
+                and p.compression_ratio < 2.6]
     teks = " ".join(p.text.strip() for p in potongan).strip()
+    if teks and (HALUSINASI.search(teks) and len(teks) < 60 or teks.strip(" .。") == petunjuk.strip(" .。")):
+        print(t("heard_ignored", text=teks[:80]))
+        return "", bahasa
     print(t("heard", lang=bahasa, text=teks[:80]))
-    return teks
+    return teks, bahasa
 
 
 def nama_orang(guild, user_id):
@@ -861,15 +978,78 @@ def nama_orang(guild, user_id):
     return (PANGGILAN if (pemilik and PANGGILAN) else nama_discord), nama_discord, pemilik
 
 
-def info_lawan(guild, user_id, catatan=""):
+# ---------- Konteks: waktu, aktivitas, nada suara ----------
+
+HARI = ["Senin", "Selasa", "Rabu", "Kamis", "Jumat", "Sabtu", "Minggu"]
+
+
+def info_waktu():
+    if not TAHU_WAKTU:
+        return ""
+    s = datetime.datetime.now()
+    jam = s.hour
+    bagian = ("dini hari" if jam < 4 else "pagi" if jam < 11 else "siang" if jam < 15
+              else "sore" if jam < 18 else "malam")
+    return f"- Waktu sekarang (waktu lokal): {HARI[s.weekday()]}, {s:%d-%m-%Y}, jam {s:%H.%M} ({bagian}).\n"
+
+
+def info_aktivitas(member):
+    if not TAHU_AKTIVITAS or member is None:
+        return ""
+    kegiatan = []
+    for a in getattr(member, "activities", ()) or ():
+        if isinstance(a, discord.Spotify):
+            kegiatan.append(f"mendengarkan lagu {a.title} - {a.artist} di Spotify")
+        elif a.type == discord.ActivityType.playing:
+            kegiatan.append(f"bermain {a.name}")
+        elif a.type == discord.ActivityType.streaming:
+            kegiatan.append(f"streaming {a.name}")
+        elif a.type == discord.ActivityType.watching:
+            kegiatan.append(f"menonton {a.name}")
+        elif a.type == discord.ActivityType.listening:
+            kegiatan.append(f"mendengarkan {a.name}")
+    if not kegiatan:
+        return ""
+    return "- Aktivitasnya di Discord sekarang: " + "; ".join(kegiatan) + ". Singgung sesekali saja.\n"
+
+
+profil_suara = {}  # user id -> rata-rata volume dan kecepatan bicara
+
+
+def analisa_nada(uid, rekaman, teks):
+    """Bandingkan volume dan kecepatan bicara dengan kebiasaan orang itu."""
+    if not BACA_NADA or not teks:
+        return ""
+    x = np.frombuffer(rekaman, dtype=np.int16).astype(np.float32) / 32768.0
+    detik = max(len(x) / 2 / 48000 - JEDA_SELESAI, 0.5)  # tanpa hening di akhir
+    volume = float(np.sqrt(np.mean(x ** 2)) + 1e-9)
+    laju = len(teks) / detik
+    p = profil_suara.setdefault(uid, {"volume": volume, "laju": laju, "n": 0})
+    ket = []
+    if p["n"] >= 3:
+        if volume < p["volume"] * 0.6:
+            ket.append("suaranya lebih pelan dari biasanya")
+        elif volume > p["volume"] * 1.7:
+            ket.append("suaranya lebih keras dari biasanya")
+        if laju < p["laju"] * 0.7:
+            ket.append("bicaranya lebih lambat dari biasanya")
+        elif laju > p["laju"] * 1.4:
+            ket.append("bicaranya lebih cepat dari biasanya")
+    p["volume"] = p["volume"] * 0.8 + volume * 0.2
+    p["laju"] = p["laju"] * 0.8 + laju * 0.2
+    p["n"] += 1
+    return ", ".join(ket)
+
+
+def info_lawan(guild, user_id, catatan="", tambahan=""):
     panggilan, nama_discord, pemilik = nama_orang(guild, user_id)
+    member = guild.get_member(user_id) if guild else None
     teks = f"- Namamu: {BOT_NAMA}. Itu satu-satunya namamu.\n"
     if MODE_GRUP:
         teks += (f"- Ini obrolan grup di voice channel. Pesan orang ditulis dengan format [Nama]: isi.\n"
                  f"- Yang barusan bicara: {panggilan}. Jawab dia. Nama-nama itu nama MEREKA, bukan namamu.\n")
         if PEMILIK_ID:
-            pemilik_nama = PANGGILAN or "pemilikmu"
-            teks += f"- Pemilikmu bernama {pemilik_nama}. Orang lain bukan pemilikmu.\n"
+            teks += f"- Pemilikmu bernama {PANGGILAN or 'pemilikmu'}. Orang lain bukan pemilikmu.\n"
     else:
         teks += (f"- Orang yang sedang bicara denganmu: {panggilan}"
                  f"{f' (nama Discord-nya {nama_discord})' if panggilan != nama_discord else ''}. "
@@ -879,10 +1059,12 @@ def info_lawan(guild, user_id, catatan=""):
         else:
             teks += ("- Dia BUKAN pemilikmu. Kalau kepribadianmu menyebut orang tertentu "
                      "(misalnya nama pemilikmu), itu orang lain, bukan dia.\n")
+    teks += info_waktu() + info_aktivitas(member) + tambahan
     if catatan:
         teks += ("\n# CATATAN INGATAN JANGKA PANJANG\n"
-                 "Hal-hal yang kamu ingat dari obrolan sebelumnya. Pakai secara alami, jangan dibacakan:\n"
-                 + catatan + "\n")
+                 "Hal-hal yang kamu ingat dari obrolan sebelumnya. Pakai secara alami, jangan dibacakan. "
+                 "Sesekali (tidak setiap kali) tanyakan kabar hal yang belum selesai, misalnya rencana, "
+                 "masalah, atau kejadian yang dia ceritakan.\n" + catatan + "\n")
     return teks
 
 
@@ -953,61 +1135,189 @@ def jadwalkan_ringkasan(kunci_, riwayat):
         asyncio.create_task(perbarui_catatan(kunci_, riwayat[data["sampai"]:batas], batas))
 
 
+# ---------- Respons spontan ("hmm", "oh") ----------
+
+# Respons spontan per jenis kalimat lawan bicara
+ISIAN = {
+    "id": {"tanya": ["Hmm...", "Hmm, bentar.", "Eh, gimana ya..."],
+           "cerita": ["Oh.", "Oh, gitu...", "Hmm..."],
+           "kaget": ["Eh?", "Hah?", "Eh, serius?"]},
+    "ja": {"tanya": ["うーん…", "えーと…", "そうだな…"],
+           "cerita": ["へえ…", "なるほど…", "あー…"],
+           "kaget": ["えっ？", "え、まじ？", "はっ？"]},
+    "en": {"tanya": ["Hmm...", "Hmm, wait.", "Let me think..."],
+           "cerita": ["Oh.", "Oh, I see...", "Hmm..."],
+           "kaget": ["Huh?", "Wait, what?", "Oh, really?"]},
+}
+
+
+# Ekspresi tiap jenis reaksi, supaya tidak terdengar datar
+GAYA_ISIAN = {
+    "tanya": "thinking out loud, hesitant, soft, drawn out, natural",
+    "cerita": "warm, attentive, gentle, interested, natural",
+    "kaget": "genuinely surprised, curious, slightly higher pitch, quick, natural",
+}
+
+
+def jenis_kalimat(teks):
+    s = teks.strip()
+    if s.endswith(("!", "！")) or re.search(r"\b(serius|beneran|wah|anjir|njir|astaga|really|seriously|wow)\b|まじ|本当", s.lower()):
+        return "kaget"
+    if s.endswith(("?", "？")) or re.match(r"(apa|kenapa|gimana|bagaimana|kapan|siapa|di ?mana|berapa|menurutmu|"
+                                         r"what|why|how|when|who|where|do you|are you|can you)\b", s.lower()):
+        return "tanya"
+    return "cerita"
+
+
+isian_siap = {}       # (bahasa, kunci setelan) -> daftar file
+gembok_isian = {}
+isian_terakhir = {}
+
+
+def daftar_isian(bahasa):
+    return [(j, k) for j, isi in ISIAN.get(bahasa, {}).items() for k in isi]
+
+
+def kunci_mentah(bahasa):
+    """Setelan yang memengaruhi suara TTS."""
+    setelan = (bahasa, SUARA_GEMINI, INTONASI, OR_VOICE, OR_MODEL, TAWA_RVC,
+               ELEVEN_VOICE if ELEVEN_KEY else "", daftar_isian(bahasa), GAYA_ISIAN)
+    return hashlib.md5(repr(setelan).encode()).hexdigest()[:10]
+
+
+def kunci_isian(bahasa):
+    """Setelan TTS + RVC: klip jadi dibuat ulang kalau salah satunya berubah."""
+    setelan = (kunci_mentah(bahasa), rvc_nyala() and (RVC_MODEL, RVC_INDEX, RVC_PITCH, RVC_INDEX_RATE,
+               RVC_PROTECT, RVC_RMS, RVC_FILTER, RVC_F0, RAPI_MASUK, RAPI_KELUAR))
+    return hashlib.md5(repr(setelan).encode()).hexdigest()[:10]
+
+
+async def siapkan_isian(bahasa):
+    """Buat klip respons spontan sekali, lalu disimpan untuk dipakai ulang."""
+    k = kunci_isian(bahasa)
+    gembok = gembok_isian.setdefault(k, asyncio.Lock())
+    if gembok.locked() or (bahasa, k) in isian_siap:
+        return
+    async with gembok:
+        folder = FOLDER_DATA / "filler"
+        folder.mkdir(parents=True, exist_ok=True)
+        km = kunci_mentah(bahasa)
+        for lama in folder.glob(f"{bahasa}_*.audio"):  # buang klip dari setelan suara lama
+            if f"_{k}_" not in lama.name and f"_tts_{km}_" not in lama.name:
+                lama.unlink(missing_ok=True)
+        siap = []
+        for i, (jenis, kalimat) in enumerate(daftar_isian(bahasa)):
+            f = folder / f"{bahasa}_{k}_{i}.audio"
+            if not f.exists():
+                mentah = folder / f"{bahasa}_tts_{km}_{i}.audio"
+                if not mentah.exists():
+                    try:
+                        nama = await suara_mentah(kalimat, bahasa, GAYA_ISIAN[jenis], gaya_pasti=True)
+                    except Exception as e:
+                        print(t("voice_make_failed"), repr(e))
+                        continue
+                    if SUMBER_TERAKHIR == "cadangan":  # jangan simpan suara cadangan yang datar
+                        os.remove(nama)
+                        print(t("filler_skip"))
+                        return
+                    shutil.move(nama, mentah)
+                fd, nama = tempfile.mkstemp(suffix=".audio")
+                os.close(fd)
+                shutil.copyfile(mentah, nama)
+                if not await pakai_rvc(nama):  # RVC jalan di komputer sendiri, tidak memakai jatah TTS
+                    os.remove(nama)  # jangan simpan klip tanpa RVC; dicoba lagi lain kali
+                    continue
+                shutil.move(nama, f)
+            siap.append((jenis, kalimat, f))
+        if siap:
+            isian_siap[(bahasa, k)] = siap
+            print(t("filler_ready", lang=bahasa, n=len(siap)))
+
+
+def ambil_isian(bahasa, teks):
+    """Pilih respons spontan yang cocok dengan kalimat lawan bicara. Mengembalikan (file, kalimat)."""
+    if not SPONTAN or bahasa not in ISIAN or random.random() * 100 >= SPONTAN_PERSEN:
+        return None
+    daftar = isian_siap.get((bahasa, kunci_isian(bahasa)))
+    if not daftar:
+        asyncio.create_task(siapkan_isian(bahasa))  # siapkan untuk lain kali
+        return None
+    jenis = jenis_kalimat(teks)
+    cocok = [d for d in daftar if d[0] == jenis] or daftar
+    pilihan = [d for d in cocok if d[2] != isian_terakhir.get(bahasa)] or cocok
+    _, kalimat, f = random.choice(pilihan)
+    isian_terakhir[bahasa] = f
+    return str(f), kalimat
+
+
 # ---------- Percakapan ----------
 
-async def balas(guild, channel, user_id, teks, telinga=None):
-    """Jawab satu pesan. Mengembalikan True kalau suara Megumi disela."""
-    kunci_ = kunci_ingatan(guild, user_id)
-    panggilan = nama_orang(guild, user_id)[0]
-    riwayat = baca_ingatan(kunci_)
-    riwayat.append({"role": "user", "content": f"[{panggilan}]: {teks}" if MODE_GRUP else teks})
-    mulai = time.monotonic()
-    async with channel.typing():
-        kirim = riwayat if INGAT_SEMUA else riwayat[-JUMLAH_INGATAN:]
-        catatan = baca_catatan(kunci_)["catatan"] if (RINGKAS_INGATAN and not INGAT_SEMUA) else ""
-        jawaban = await tanya_otak(kirim, info_lawan(guild, user_id, catatan))
-        print(t("brain_time", sec=f"{time.monotonic() - mulai:.1f}"))
-    riwayat.append({"role": "assistant", "content": jawaban})
-    simpan_ingatan(kunci_, riwayat)
-    jadwalkan_ringkasan(kunci_, riwayat)
+terpotong = {}    # kunci ingatan -> kalimat yang belum sempat diucapkan karena disela
+aktivitas = {}    # server id -> waktu terakhir ada obrolan
+sudah_sapa = {}   # server id -> sudah memulai obrolan sejak hening terakhir
+
+
+def tambahan_situasi(kunci_, nada="", isian=""):
+    teks = ""
+    if isian:
+        teks += (f"- Kamu barusan sudah bereaksi spontan dengan bilang \"{isian}\". Jangan mengulang reaksi itu "
+                 "atau membuka dengan hmm/eh/oh lagi. Langsung lanjutkan ke inti jawabanmu.\n")
+    if nada:
+        teks += f"- Nada suaranya barusan: {nada}. Tanggapi dengan peka kalau memang terasa ada sesuatu.\n"
+    if kunci_ in terpotong:
+        sisa = terpotong.pop(kunci_)
+        teks += (f"- Kamu tadi disela waktu bicara. Bagian yang belum sempat kamu ucapkan: \"{sisa}\". "
+                 "Tanggapi dulu omongannya dengan wajar (misalnya \"eh, iya?\"). Lanjutkan bagian tadi hanya "
+                 "kalau masih relevan.\n")
+    return teks
+
+
+async def bicara(guild, channel, kunci_, riwayat, jawaban, telinga=None, boleh=None, tugas_isian=None):
+    """Kirim teks dan ucapkan jawaban per kalimat. Mengembalikan True kalau disela."""
     bahasa, gaya, isi = pisah_bahasa(jawaban)
     teks_chat = tanpa_tanda(isi)[:2000] or "..."
     voice = guild.voice_client
     if not (voice and voice.is_connected()):
+        if tugas_isian:
+            await tugas_isian
         await channel.send(teks_chat)
         return False
 
     kalimat = pecah_kalimat(isi) if STREAM_SUARA else [isi]
-    boleh = None if MODE_GRUP else {user_id}
     antre = asyncio.Queue(maxsize=2)
     berhenti = asyncio.Event()
 
     async def produsen():
         # Buat suara kalimat berikutnya sambil kalimat sebelumnya diputar
         try:
-            for k in kalimat:
+            for i, k in enumerate(kalimat):
                 if berhenti.is_set():
                     break
                 try:
-                    await antre.put(await suara_lengkap(k, bahasa, gaya))
+                    await antre.put((i, await suara_lengkap(k, bahasa, gaya)))
                 except Exception as e:
                     print(t("voice_make_failed"), repr(e))
         finally:
             await antre.put(None)
 
     tugas = asyncio.create_task(produsen())
-    terkirim, disela = False, False
+    terkirim, disela, sampai = False, False, -1
     try:
         while True:
-            nama = await antre.get()
-            if nama is None:
+            item = await antre.get()
+            if item is None:
                 break
-            if not terkirim:  # teks dikirim bersamaan dengan suara pertama
-                await channel.send(teks_chat)
-                terkirim = True
+            i, nama = item
             try:
+                if not terkirim:
+                    if tugas_isian:  # tunggu "hmm" selesai dulu
+                        await tugas_isian
+                    if telinga:
+                        telinga.simpan_sementara()  # ucapan saat berpikir disisihkan dulu
+                    await channel.send(teks_chat)
+                    terkirim = True
                 if not berhenti.is_set() and await putar(voice, nama, telinga, boleh):
-                    disela = True
+                    disela, sampai = True, i
                     berhenti.set()
                     print(t("interrupted"))
             finally:
@@ -1018,9 +1328,68 @@ async def balas(guild, channel, user_id, teks, telinga=None):
     finally:
         berhenti.set()
         await tugas
+        if telinga and terkirim:
+            telinga.kembalikan_sementara(buang_yang_baru=not disela)
     if not terkirim:
+        if tugas_isian:
+            await tugas_isian
         await channel.send(teks_chat)
+    if disela and sampai >= 0:
+        # Ingatan hanya berisi bagian yang sempat diucapkan
+        diucapkan = " ".join(kalimat[:sampai + 1])
+        terpotong[kunci_] = " ".join(kalimat[sampai:])
+        if riwayat and riwayat[-1]["role"] == "assistant":
+            riwayat[-1]["content"] = f"[{bahasa}] {diucapkan} (terpotong)"
+            simpan_ingatan(kunci_, riwayat)
+    aktivitas[guild.id] = time.monotonic()
     return disela
+
+
+async def balas(guild, channel, user_id, teks, telinga=None, bahasa_dengar=None, nada=""):
+    """Jawab satu pesan. Mengembalikan True kalau suara bot disela."""
+    kunci_ = kunci_ingatan(guild, user_id)
+    panggilan = nama_orang(guild, user_id)[0]
+    aktivitas[guild.id] = time.monotonic()
+    sudah_sapa[guild.id] = False
+    voice = guild.voice_client
+    tugas_isian, kalimat_isian = None, ""
+    if bahasa_dengar and voice and voice.is_connected() and not voice.is_playing():
+        isian = ambil_isian(bahasa_dengar, teks)
+        if isian:
+            tugas_isian = asyncio.create_task(putar(voice, isian[0]))
+            kalimat_isian = isian[1]
+    riwayat = baca_ingatan(kunci_)
+    riwayat.append({"role": "user", "content": f"[{panggilan}]: {teks}" if MODE_GRUP else teks})
+    mulai = time.monotonic()
+    try:
+        async with channel.typing():
+            kirim = riwayat if INGAT_SEMUA else riwayat[-JUMLAH_INGATAN:]
+            catatan = baca_catatan(kunci_)["catatan"] if (RINGKAS_INGATAN and not INGAT_SEMUA) else ""
+            jawaban = await tanya_otak(kirim, info_lawan(guild, user_id, catatan,
+                                                         tambahan_situasi(kunci_, nada, kalimat_isian)))
+            print(t("brain_time", sec=f"{time.monotonic() - mulai:.1f}"))
+    except Exception:
+        if tugas_isian:
+            await tugas_isian
+        raise
+    riwayat.append({"role": "assistant", "content": jawaban})
+    simpan_ingatan(kunci_, riwayat)
+    jadwalkan_ringkasan(kunci_, riwayat)
+    return await bicara(guild, channel, kunci_, riwayat, jawaban, telinga, {user_id}, tugas_isian)
+
+
+async def mulai_bicara_sendiri(guild, channel, user_id, instruksi, telinga=None):
+    """Bot memulai obrolan (menyapa, memecah hening). Catatan sistem tidak disimpan di ingatan."""
+    kunci_ = kunci_ingatan(guild, user_id)
+    riwayat = baca_ingatan(kunci_)
+    kirim = (riwayat if INGAT_SEMUA else riwayat[-JUMLAH_INGATAN:]) + [
+        {"role": "user", "content": f"[Catatan sistem, bukan ucapan siapa pun: {instruksi}]"}]
+    catatan = baca_catatan(kunci_)["catatan"] if (RINGKAS_INGATAN and not INGAT_SEMUA) else ""
+    jawaban = await tanya_otak(kirim, info_lawan(guild, user_id, catatan))
+    riwayat.append({"role": "assistant", "content": jawaban})
+    simpan_ingatan(kunci_, riwayat)
+    print(t("proactive"))
+    return await bicara(guild, channel, kunci_, riwayat, jawaban, telinga, {user_id})
 
 
 def dipanggil(teks):
@@ -1037,39 +1406,75 @@ def dipanggil(teks):
 
 
 lanjutan = {}  # (guild, user) -> waktu boleh lanjut ngobrol tanpa memanggil nama
+pembicara_terakhir = {}  # server id -> user id terakhir yang dijawab
 
 
 async def simak(guild, channel, user_id, telinga):
     gembok = kunci.setdefault(guild.id, asyncio.Lock())
-    while guild.voice_client and guild.voice_client.is_connected():
+    aktivitas[guild.id] = time.monotonic()
+    sudah_sapa[guild.id] = False
+    antre = []  # rekaman yang belum dijawab (mode grup: bisa beberapa orang sekaligus)
+    while guild.id in sesi:
         await asyncio.sleep(0.15)
-        for uid, rekaman in telinga.ambil():
-            if not MODE_GRUP and uid != user_id:
-                continue
+        voice = guild.voice_client
+        if voice is None:  # bot sudah keluar dari voice (misalnya dikeluarkan moderator)
+            sesi.pop(guild.id, None)
+            telinga_aktif.pop(guild.id, None)
+            if penyimak.get(guild.id) is asyncio.current_task():
+                penyimak.pop(guild.id, None)
+            break
+        if not voice.is_connected():
+            continue  # sedang tersambung ulang
+        if not voice.is_listening():  # pendengaran berhenti setelah tersambung ulang
+            try:
+                voice.listen(telinga)
+                print(t("relisten"))
+            except Exception as e:
+                print("ERROR:", repr(e))
+        # Memecah hening: sekali saja per masa hening
+        if (SAPA_DETIK > 0 and not gembok.locked() and not sudah_sapa.get(guild.id)
+                and time.monotonic() - aktivitas.get(guild.id, 0) > SAPA_DETIK):
+            target = pembicara_terakhir.get(guild.id, user_id) if MODE_GRUP else user_id
+            orang = [m.id for m in guild.voice_client.channel.members if not m.bot]
+            sudah_sapa[guild.id] = True
+            if target in orang:
+                async with gembok:
+                    try:
+                        await mulai_bicara_sendiri(guild, channel, target, (
+                            f"Sudah hening sekitar {int(SAPA_DETIK)} detik. Mulai obrolan ringan sesuai "
+                            "kepribadianmu, singkat. Boleh menanyakan kabar hal dari catatan ingatan, atau "
+                            "menyinggung waktu dan aktivitasnya."), telinga)
+                    except Exception as e:
+                        print("ERROR:", repr(e))
+                aktivitas[guild.id] = time.monotonic()
+                sudah_sapa[guild.id] = True  # tunggu dia bicara dulu sebelum menyapa lagi
+        antre += [(u, r) for u, r in telinga.ambil() if MODE_GRUP or u == user_id]
+        del antre[:-4]  # jangan menumpuk ucapan lama
+        while antre:
+            uid, rekaman = antre.pop(0)
             member = guild.get_member(uid)
             if member is None or member.bot:
                 continue
-            disela = False
             async with gembok:
                 try:
                     mulai = time.monotonic()
-                    teks = await asyncio.to_thread(dengar_ke_teks, rekaman)
+                    teks, bahasa_dengar = await asyncio.to_thread(dengar_ke_teks, rekaman)
                     print(t("hear_time", sec=f"{time.monotonic() - mulai:.1f}"))
                     if not teks:
                         continue
                     if MODE_GRUP and not dipanggil(teks) and time.monotonic() > lanjutan.get((guild.id, uid), 0):
                         print(t("group_ignored", name=member.display_name))
                         continue
+                    nada = analisa_nada(uid, rekaman, teks)
                     kutip = f"> **{member.display_name}:** {teks[:1800]}" if MODE_GRUP else f"> {teks[:1900]}"
                     await channel.send(kutip)
-                    disela = await balas(guild, channel, uid, teks, telinga)
+                    await balas(guild, channel, uid, teks, telinga, bahasa_dengar, nada)
                     lanjutan[(guild.id, uid)] = time.monotonic() + LANJUT_DETIK
+                    pembicara_terakhir[guild.id] = uid
                 except Exception as e:
                     print("ERROR:", repr(e))
                     await channel.send(pesan_gagal(e))
-            if not disela:
-                telinga.kosongkan()  # abaikan suara selama Megumi menjawab
-            break  # ambil ulang setelah menjawab
+            antre += [(u, r) for u, r in telinga.ambil() if MODE_GRUP or u == user_id]
 
 
 def hentikan_simak(guild_id):
@@ -1084,17 +1489,104 @@ def boleh_masuk(user_id):
     return SIAPA_BOLEH == "list" and str(user_id) in DAFTAR_IZIN
 
 
+def boleh_auto(user_id):
+    """Siapa yang membuat bot ikut masuk otomatis: pemilik, atau daftar izin."""
+    return bool(PEMILIK_ID) and (str(user_id) == PEMILIK_ID or
+                                 (SIAPA_BOLEH == "list" and str(user_id) in DAFTAR_IZIN))
+
+
+channel_teks = {}  # server id -> channel teks terakhir dipakai
+
+
+async def mulai_sesi(guild, voice_channel, text_channel, user_id):
+    hentikan_simak(guild.id)
+    voice = guild.voice_client
+    if voice:
+        await voice.move_to(voice_channel)
+        voice.stop_listening()
+    else:
+        voice = await voice_channel.connect(cls=voice_recv.VoiceRecvClient)
+    sesi[guild.id] = (user_id, text_channel.id)
+    channel_teks[guild.id] = text_channel
+    telinga = Telinga()
+    telinga_aktif[guild.id] = telinga
+    voice.listen(telinga)
+    penyimak[guild.id] = asyncio.create_task(simak(guild, text_channel, user_id, telinga))
+    if SPONTAN:  # siapkan respons spontan di latar belakang
+        bahasa = BAHASA_DENGAR if BAHASA_DENGAR in ISIAN else "id"
+        asyncio.create_task(siapkan_isian(bahasa))
+    return telinga
+
+
+async def akhiri_sesi(guild):
+    sesi.pop(guild.id, None)
+    telinga_aktif.pop(guild.id, None)
+    hentikan_simak(guild.id)
+    if guild.voice_client:
+        await guild.voice_client.disconnect()
+
+
 async def setup_hook():
     import gui
     await gui.mulai(sys.modules[__name__])
 
 
 bot.setup_hook = setup_hook
+_tutup_asli = bot.close
+
+
+async def _tutup():
+    if _http["sesi"] and not _http["sesi"].closed:
+        await _http["sesi"].close()
+    await _tutup_asli()
+
+
+bot.close = _tutup
 
 
 @bot.event
 async def on_ready():
     print(t("online", user=bot.user))
+
+
+@bot.event
+async def on_voice_state_update(member, before, after):
+    if member.bot or before.channel == after.channel:
+        return
+    guild = member.guild
+    voice = guild.voice_client
+    # Orang yang sedang diajak ngobrol pindah channel: ikut pindah
+    if (after.channel and voice and voice.is_connected() and voice.channel != after.channel
+            and sesi.get(guild.id, (None,))[0] == member.id and AUTO_MASUK and not MODE_GRUP):
+        await voice.move_to(after.channel)
+        print(t("followed", name=member.display_name))
+        return
+    # Pemilik masuk voice: ikut masuk dan menyapa
+    if after.channel and AUTO_MASUK and boleh_auto(member.id):
+        if voice is None or not voice.is_connected():
+            teks = channel_teks.get(guild.id) or after.channel
+            try:
+                telinga = await mulai_sesi(guild, after.channel, teks, member.id)
+            except Exception as e:
+                print("ERROR:", repr(e))
+                return
+            print(t("auto_joined", name=member.display_name))
+            await asyncio.sleep(1.5)
+            async with kunci.setdefault(guild.id, asyncio.Lock()):
+                try:
+                    await mulai_bicara_sendiri(guild, teks, member.id, (
+                        f"{nama_orang(guild, member.id)[0]} baru saja masuk ke voice channel. Sapa dia singkat dan "
+                        "alami sesuai kepribadianmu."), telinga)
+                except Exception as e:
+                    print("ERROR:", repr(e))
+            return
+    # Semua orang pergi: ikut keluar
+    if before.channel and voice and voice.is_connected() and voice.channel == before.channel and AUTO_MASUK:
+        if not [m for m in before.channel.members if not m.bot]:
+            await asyncio.sleep(3)
+            if voice.is_connected() and not [m for m in voice.channel.members if not m.bot]:
+                print(t("auto_left"))
+                await akhiri_sesi(guild)
 
 
 @bot.command(aliases=["join"])
@@ -1106,26 +1598,13 @@ async def masuk(ctx):
     if not ctx.author.voice:
         await ctx.send(t("dc_join_first"))
         return
-    tujuan = ctx.author.voice.channel
-    hentikan_simak(ctx.guild.id)
-    voice = ctx.voice_client
-    if voice:
-        await voice.move_to(tujuan)
-        voice.stop_listening()
-    else:
-        voice = await tujuan.connect(cls=voice_recv.VoiceRecvClient)
-    sesi[ctx.guild.id] = (ctx.author.id, ctx.channel.id)
     if not PEMILIK_ID:  # orang pertama yang memakai !masuk dianggap pemilik
         import gui
         os.environ["PEMILIK_ID"] = str(ctx.author.id)
         gui.tulis_env(FOLDER, {"PEMILIK_ID": str(ctx.author.id)})
         muat_pengaturan()
         print(t("owner_set", name=ctx.author.display_name, id=ctx.author.id))
-    telinga = Telinga()
-    telinga_aktif[ctx.guild.id] = telinga
-    voice.listen(telinga)
-    penyimak[ctx.guild.id] = asyncio.create_task(
-        simak(ctx.guild, ctx.channel, ctx.author.id, telinga))
+    await mulai_sesi(ctx.guild, ctx.author.voice.channel, ctx.channel, ctx.author.id)
     await ctx.send(t("dc_joined_group", name=BOT_NAMA) if MODE_GRUP else t("dc_joined"))
 
 
@@ -1135,18 +1614,18 @@ async def keluar(ctx):
     if not boleh_masuk(ctx.author.id):
         await ctx.send(t("dc_not_allowed"))
         return
-    sesi.pop(ctx.guild.id, None)
-    telinga_aktif.pop(ctx.guild.id, None)
-    hentikan_simak(ctx.guild.id)
-    if ctx.voice_client:
-        await ctx.voice_client.disconnect()
+    await akhiri_sesi(ctx.guild)
 
 
 @bot.command(aliases=["forget"])
 async def lupa(ctx):
-    for kunci_ in (ctx.author.id,):
-        file_ingatan(kunci_).unlink(missing_ok=True)
-        file_catatan(kunci_).unlink(missing_ok=True)
+    kunci_list = [ctx.author.id]
+    if ctx.guild and MODE_GRUP and (not PEMILIK_ID or str(ctx.author.id) == PEMILIK_ID):
+        kunci_list.append(f"grup_{ctx.guild.id}")  # ingatan obrolan grup di server ini
+    for k in kunci_list:
+        file_ingatan(k).unlink(missing_ok=True)
+        file_catatan(k).unlink(missing_ok=True)
+        terpotong.pop(k, None)
     await ctx.send(t("dc_forgot"))
 
 
@@ -1174,6 +1653,7 @@ async def on_message(pesan):
             await balas(pesan.guild, pesan.channel, pesan.author.id, pesan.content,
                         telinga_aktif.get(pesan.guild.id))
             lanjutan[(pesan.guild.id, pesan.author.id)] = time.monotonic() + LANJUT_DETIK
+            pembicara_terakhir[pesan.guild.id] = pesan.author.id
         except Exception as e:
             print("ERROR:", repr(e))
             await pesan.channel.send(pesan_gagal(e))
@@ -1185,6 +1665,10 @@ if __name__ == "__main__":
     if kosong:
         raise SystemExit(t("need_env", keys=", ".join(kosong)))
     siapkan_whisper()
+    panaskan_whisper()
     if RVC_MODEL:
         terapkan_rvc(RVC_MODEL)
-    bot.run(DISCORD_TOKEN)
+    try:
+        bot.run(DISCORD_TOKEN)
+    except discord.errors.PrivilegedIntentsRequired:
+        raise SystemExit(t("intents_missing"))

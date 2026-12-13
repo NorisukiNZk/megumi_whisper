@@ -80,6 +80,20 @@ T = {
                        "id": "Maaf, perintah ini cuma boleh dipakai orang yang diizinkan."},
     "dc_joined_group": {"en": "I'm in (group mode). Call me by name, like \"{name}, ...\", and I'll answer.",
                         "id": "Aku sudah masuk (mode grup). Panggil namaku, misalnya \"{name}, ...\", nanti aku jawab."},
+    "filler_ready": {"en": "  spontaneous reactions ready ({lang}, {n} clips)", "id": "  respons spontan siap ({lang}, {n} klip)"},
+    "filler_skip": {"en": "  spontaneous reactions skipped: only the flat backup voice is available right now",
+                    "id": "  respons spontan dilewati: sekarang cuma ada suara cadangan yang datar"},
+    "proactive": {"en": "  bot started talking on its own", "id": "  bot memulai obrolan sendiri"},
+    "auto_joined": {"en": "Joined voice automatically because {name} joined", "id": "Masuk voice otomatis karena {name} masuk"},
+    "auto_left": {"en": "Everyone left the voice channel, leaving too", "id": "Semua orang keluar dari voice channel, ikut keluar"},
+    "intents_missing": {"en": "Discord refused a privileged intent. If you turned on 'Knows your Discord activity', also turn on "
+                              "PRESENCE INTENT in the Discord Developer Portal (Bot tab), or set TAHU_AKTIVITAS=tidak in .env.",
+                        "id": "Discord menolak intent khusus. Kalau kamu menyalakan 'Tahu aktivitas Discord', nyalakan juga "
+                              "PRESENCE INTENT di Discord Developer Portal (tab Bot), atau isi TAHU_AKTIVITAS=tidak di .env."},
+    "heard_ignored": {"en": "  ignored (probably noise, not speech): {text}", "id": "  diabaikan (kemungkinan berisik, bukan ucapan): {text}"},
+    "relisten": {"en": "  voice reconnected, listening again", "id": "  voice tersambung ulang, mendengarkan lagi"},
+    "followed": {"en": "Followed {name} to another voice channel", "id": "Ikut pindah channel bersama {name}"},
+    "gui_notes_saved": {"en": "Memory notes saved.", "id": "Catatan ingatan disimpan."},
     # ---- GUI ----
     "gui_saved_log": {"en": "Settings saved from control panel.", "id": "Pengaturan disimpan dari GUI."},
     "gui_saved": {"en": "Saved and applied.", "id": "Tersimpan dan langsung berlaku."},

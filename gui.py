@@ -3,6 +3,7 @@
 Perubahan langsung berlaku tanpa menjalankan ulang bot (kecuali token Discord).
 """
 import asyncio
+import json
 import os
 import shutil
 import time
@@ -49,6 +50,20 @@ SKEMA = [
          "Detik. Terlalu kecil = batuk atau suara kecil ikut menyela."),
         ("JEDA_SELESAI", "Jeda selesai bicara", "slider:0.4:2.5:0.1",
          "Detik diam sebelum ucapanmu dianggap selesai. Naikkan kalau kalimatmu sering terpotong."),
+    ]),
+    ("hidup", "Terasa hidup", "Hal-hal kecil yang membuat bot terasa seperti orang sungguhan.", [
+        ("SPONTAN", "Respons spontan", "saklar",
+         "Bilang \"hmm\", \"oh\", atau \"eh?\" sambil berpikir, supaya tidak ada jeda hening. Klipnya dibuat sekali lalu disimpan."),
+        ("SPONTAN_PERSEN", "Seberapa sering", "slider:0:100:10", "Persen balasan yang diawali respons spontan."),
+        ("SAPA_DETIK", "Memulai obrolan setelah hening", "slider:0:600:30",
+         "Detik hening sebelum bot mengajak ngobrol duluan. 0 = mati. Sekali per masa hening."),
+        ("AUTO_MASUK", "Masuk & keluar otomatis", "saklar",
+         "Ikut masuk dan menyapa saat pemilik masuk voice channel, keluar saat semua orang pergi."),
+        ("TAHU_WAKTU", "Tahu waktu", "saklar", "Tahu jam dan hari, misalnya \"udah malam lho\"."),
+        ("BACA_NADA", "Membaca nada suara", "saklar",
+         "Memperhatikan kalau kamu bicara lebih pelan, keras, cepat, atau lambat dari biasanya."),
+        ("TAHU_AKTIVITAS", "Tahu aktivitas Discord", "saklar",
+         "Tahu kamu sedang main game atau dengar Spotify. Perlu PRESENCE INTENT di Developer Portal dan restart bot.", "penuh"),
     ]),
     ("ingatan", "Ingatan", "Berapa banyak obrolan sebelumnya yang diingat Megumi.", [
         ("JUMLAH_INGATAN", "Jumlah chat diingat", "slider:10:200:10",
@@ -122,6 +137,7 @@ SKEMA = [
 ]
 # Terjemahan Inggris untuk SKEMA (bawaan tampilan)
 SKEMA_EN = {
+    "hidup": ("Human touch", "Small things that make the bot feel like a real person."),
     "percakapan": ("Conversation", "How natural the conversation flow feels."),
     "akses": ("Access & group", "Who can use the bot, and chatting together with friends."),
     "otak": ("Brain", "The model that thinks up the bot's replies."),
@@ -134,6 +150,13 @@ SKEMA_EN = {
     "discord": ("Discord", "The bot's Discord connection."),
 }
 BIDANG_EN = {
+    "SPONTAN": ("Spontaneous reactions", "Says \"hmm\", \"oh\" or \"huh?\" while thinking, so there's no silent gap. Clips are made once and reused."),
+    "SPONTAN_PERSEN": ("How often", "Percent of replies that start with a spontaneous reaction."),
+    "SAPA_DETIK": ("Start talking after silence", "Seconds of silence before the bot starts a conversation. 0 = off. Once per silence."),
+    "AUTO_MASUK": ("Auto join & leave", "Joins and says hi when the owner joins a voice channel, leaves when everyone is gone."),
+    "TAHU_WAKTU": ("Knows the time", "Knows the time and day, like \"it's late, you know\"."),
+    "BACA_NADA": ("Reads your tone", "Notices when you speak quieter, louder, faster or slower than usual."),
+    "TAHU_AKTIVITAS": ("Knows your Discord activity", "Knows when you're playing a game or listening to Spotify. Needs PRESENCE INTENT in the Developer Portal and a bot restart."),
     "STREAM_SUARA": ("Speak sentence by sentence", "Speaks the first sentence right away while the next one is made. Faster, but uses more voice requests."),
     "BISA_DISELA": ("Can be interrupted", "Stops talking when you start speaking. Use headphones so the bot's own voice doesn't count as interrupting."),
     "SELA_DETIK": ("Speech needed to interrupt", "Seconds. Too low = coughs or small noises interrupt too."),
@@ -312,6 +335,7 @@ async def mulai(b):
             teks = str(data["kepribadian"]).replace("\r\n", "\n")
             b.FILE_KEPRIBADIAN.write_text(teks, encoding="utf-8")
         b.muat_pengaturan()
+        cek_cache["t"] = 0  # cek sistem dihitung ulang
         b.print(t("gui_saved_log"))
 
         pesan = [t("gui_saved")]
@@ -410,6 +434,60 @@ async def mulai(b):
                 isi.update(biaya_cache["isi"])
         return web.json_response(isi)
 
+    def nama_kunci(kunci_):
+        if kunci_.startswith("grup_"):
+            g = b.bot.get_guild(int(kunci_[5:])) if kunci_[5:].isdigit() else None
+            return f"Group: {g.name}" if g else kunci_
+        u = b.bot.get_user(int(kunci_)) if kunci_.isdigit() else None
+        return u.display_name if u else kunci_
+
+    async def catatan_daftar(_):
+        hasil = []
+        for f in sorted(b.FOLDER_DATA.glob("notes_*.json")):
+            kunci_ = f.stem[6:]
+            hasil.append({"kunci": kunci_, "nama": nama_kunci(kunci_), "catatan": b.baca_catatan(kunci_)["catatan"]})
+        return web.json_response(hasil)
+
+    async def catatan_simpan(req):
+        d = await req.json()
+        kunci_ = str(d.get("kunci", ""))
+        if not kunci_ or not all(c.isalnum() or c == "_" for c in kunci_):
+            raise web.HTTPBadRequest()
+        lama = b.baca_catatan(kunci_)
+        lama["catatan"] = str(d.get("catatan", ""))[:4000]
+        b.file_catatan(kunci_).write_text(json.dumps(lama, ensure_ascii=False, indent=1), encoding="utf-8")
+        return web.json_response({"pesan": t("gui_notes_saved")})
+
+    cek_cache = {"t": 0, "isi": None}
+
+    async def cek_sistem(_):
+        """Pemeriksaan setup: dipakai panel System check."""
+        if time.monotonic() - cek_cache["t"] < 10 and cek_cache["isi"]:
+            return web.json_response(cek_cache["isi"])
+
+        def periksa():
+            hasil = []
+            hasil.append(("ffmpeg", bool(shutil.which("ffmpeg")), "ffmpeg"))
+            try:
+                import torch
+                gpu = torch.cuda.is_available()
+                hasil.append(("gpu", gpu, torch.cuda.get_device_name(0) if gpu else "CPU"))
+            except Exception:
+                hasil.append(("gpu", False, "torch"))
+            hasil.append(("discord", bool(b.bot.user), str(b.bot.user or "-")))
+            hasil.append(("gemini", bool(b.LLM_KEY), "LLM_KEY"))
+            hasil.append(("personality", bool(b.FILE_KEPRIBADIAN.exists() and b.FILE_KEPRIBADIAN.read_text(
+                encoding="utf-8-sig").strip()), "personality.txt"))
+            if b.RVC_AKTIF and b.RVC_MODEL:
+                hasil.append(("rvc_file", os.path.exists(b.RVC_MODEL), os.path.basename(b.RVC_MODEL)))
+            if b.OR_KEY:
+                hasil.append(("openrouter", b.OR_AKTIF, "OR_KEY"))
+            return [{"kunci": k, "ok": ok, "detail": d} for k, ok, d in hasil]
+
+        isi = await asyncio.to_thread(periksa)
+        cek_cache.update(t=time.monotonic(), isi=isi)
+        return web.json_response(isi)
+
     async def lupa(_):
         jumlah = 0
         for f in list(b.FOLDER_DATA.glob("chat_*.json")) + list(b.FOLDER_DATA.glob("notes_*.json")):
@@ -435,6 +513,9 @@ async def mulai(b):
     app.router.add_post("/api/lupa", lupa)
     app.router.add_post("/api/reset_rvc", reset_rvc)
     app.router.add_get("/api/biaya", biaya)
+    app.router.add_get("/api/catatan", catatan_daftar)
+    app.router.add_get("/api/cek", cek_sistem)
+    app.router.add_post("/api/catatan", catatan_simpan)
 
     port = int(os.getenv("GUI_PORT", "8000") or 8000)
     runner = web.AppRunner(app, access_log=None)
@@ -548,6 +629,9 @@ input[type=range]:focus{outline:none}input[type=range]:focus::-webkit-slider-thu
 .panel{border-bottom:3px solid var(--k);padding:24px}
 .panel h3{font:22px/1.1 var(--h);text-transform:uppercase;margin:0 0 16px}
 .panel .baris{display:flex;gap:8px;margin-top:16px;flex-wrap:wrap}
+.cek{border-top:3px solid var(--k);padding:16px 24px;display:flex;gap:16px;align-items:center;flex-wrap:wrap}
+.cek>b{font:11px var(--m);letter-spacing:2px;text-transform:uppercase}
+#cek{display:flex;gap:8px;flex-wrap:wrap}
 .kartu2{display:grid;grid-template-columns:1fr 1fr;border:3px solid var(--k)}
 .kartu2>div{padding:12px 14px}.kartu2>div:first-child{border-right:3px solid var(--k)}
 .kartu2 b{display:block;font:11px var(--m);letter-spacing:2px;text-transform:uppercase}
@@ -593,6 +677,7 @@ input[type=range]:focus{outline:none}input[type=range]:focus::-webkit-slider-thu
         <div><b data-t="c_ears">Telinga</b><strong id="r-dengar">-</strong><small id="r-dengar2"></small></div>
         <div><b data-t="c_limit">Limit</b><strong id="r-limit">-</strong><small id="r-limit2"></small></div>
       </div>
+      <div class="cek"><b data-t="check">System check</b><div id="cek"></div></div>
     </section>
     <div id="form"></div>
   </main>
@@ -636,7 +721,14 @@ const UI = {
     secret_set: "•••••• saved, leave empty to keep", secret_empty: "not set", save_failed: "Failed to save: ", failed: "Failed: ",
     loading: "loading", connecting: "connecting", not_voice: "not in voice", off: "off", on: "on", disabled: "disabled",
     bot_off: "bot offline", no_reply: "no reply yet", sec: " s", paid: "paid", no_expr: "no expression", free: "free",
-    resting: "models resting", all_ok: "all available", min: "min", presets: "Presets",
+    resting: "models resting", all_ok: "all available", min: "min", presets: "Presets", check: "System check",
+    ck_ffmpeg: "FFmpeg", ck_gpu: "GPU", ck_discord: "Discord", ck_gemini: "Gemini key", ck_personality: "Personality",
+    ck_rvc_file: "RVC model file", ck_openrouter: "OpenRouter",
+    ck_tip: {ffmpeg: "Install FFmpeg and restart.", gpu: "Running on CPU. Fine, just slower.", discord: "Not connected yet.",
+      gemini: "Add your Gemini API key in Brain.", personality: "Write a personality in Character.",
+      rvc_file: "Model file not found. Check the path in Voice changer.", openrouter: "Key set but turned off."},
+    notes: "Long-term memory notes", notes_save: "Save notes", notes_none: "No notes yet",
+    notes_d: "What the bot remembers about each person. Fix anything it got wrong. Notes appear after the chat grows past Messages remembered.",
     presets_d: "Fills in recommended settings. Review the orange fields, then Save. Keys, token, personality and model paths are never changed.",
     apply: "Apply", preset_done: n => `Preset "${n}" filled in. Review, then Save.`,
     or_used: "Used", or_left: "Key limit left", or_off: "Not set. Add an OpenRouter key in the Voice section.",
@@ -654,7 +746,14 @@ const UI = {
     secret_set: "•••••• tersimpan, kosongkan kalau tidak diganti", secret_empty: "belum diisi", save_failed: "Gagal menyimpan: ", failed: "Gagal: ",
     loading: "memuat", connecting: "menghubungkan", not_voice: "tidak di voice", off: "mati", on: "nyala", disabled: "dimatikan",
     bot_off: "bot mati", no_reply: "belum ada balasan", sec: " detik", paid: "berbayar", no_expr: "tanpa ekspresi", free: "gratis",
-    resting: "model sedang istirahat", all_ok: "semua tersedia", min: "mnt", presets: "Preset",
+    resting: "model sedang istirahat", all_ok: "semua tersedia", min: "mnt", presets: "Preset", check: "Cek sistem",
+    ck_ffmpeg: "FFmpeg", ck_gpu: "GPU", ck_discord: "Discord", ck_gemini: "Key Gemini", ck_personality: "Kepribadian",
+    ck_rvc_file: "File model RVC", ck_openrouter: "OpenRouter",
+    ck_tip: {ffmpeg: "Pasang FFmpeg lalu jalankan ulang.", gpu: "Jalan di CPU. Tetap bisa, cuma lebih lambat.", discord: "Belum tersambung.",
+      gemini: "Isi API key Gemini di bagian Otak.", personality: "Tulis kepribadian di bagian Karakter.",
+      rvc_file: "File model tidak ditemukan. Cek path di Voice changer.", openrouter: "Key ada tapi dimatikan."},
+    notes: "Catatan ingatan jangka panjang", notes_save: "Simpan catatan", notes_none: "Belum ada catatan",
+    notes_d: "Hal yang diingat bot tentang tiap orang. Betulkan kalau ada yang salah. Catatan muncul setelah obrolan melebihi Jumlah chat diingat.",
     presets_d: "Mengisi setelan yang disarankan. Cek kolom oranye, lalu Simpan. Key, token, kepribadian, dan path model tidak pernah diubah.",
     apply: "Pakai", preset_done: n => `Preset "${n}" terisi. Cek dulu, lalu Simpan.`,
     or_used: "Terpakai", or_left: "Sisa batas key", or_off: "Belum diisi. Tambahkan OpenRouter key di bagian Suara.",
@@ -662,20 +761,20 @@ const UI = {
 };
 /* Preset hanya mengubah setelan perilaku. Key, token, kepribadian, dan path model tidak disentuh. */
 const PRESET = {
-  free: {OR_AKTIF: "tidak", STREAM_SUARA: "tidak", LLM_MODEL: "gemini-3.5-flash-lite,gemini-3.8-flash,gemini-4-hydrogen",
+  free: {SPONTAN: "ya", SPONTAN_PERSEN: "50", OR_AKTIF: "tidak", STREAM_SUARA: "tidak", LLM_MODEL: "gemini-3.5-flash-lite,gemini-3.8-flash,gemini-4-hydrogen",
     SUHU: "0.7", JUMLAH_INGATAN: "20", RINGKAS_INGATAN: "ya", MODEL_DENGAR: "small", TELITI_DENGAR: "3", JEDA_SELESAI: "0.8"},
-  fast: {OR_AKTIF: "ya", STREAM_SUARA: "ya", BISA_DISELA: "ya", LLM_MODEL: "gemini-3.5-flash-lite,gemini-3.8-flash",
+  fast: {SPONTAN: "ya", SPONTAN_PERSEN: "80", OR_AKTIF: "ya", STREAM_SUARA: "ya", BISA_DISELA: "ya", LLM_MODEL: "gemini-3.5-flash-lite,gemini-3.8-flash",
     SUHU: "0.7", JUMLAH_INGATAN: "20", MODEL_DENGAR: "base", ALAT_DENGAR: "cuda", TELITI_DENGAR: "1", JEDA_SELESAI: "0.6",
     RVC_F0: "rmvpe", PER_KALIMAT: "tidak", RAPI_MASUK: "ya", RAPI_KELUAR: "ya"},
-  balanced: {OR_AKTIF: "ya", STREAM_SUARA: "ya", BISA_DISELA: "ya", SELA_DETIK: "0.6",
+  balanced: {SPONTAN: "ya", SPONTAN_PERSEN: "70", OR_AKTIF: "ya", STREAM_SUARA: "ya", BISA_DISELA: "ya", SELA_DETIK: "0.6",
     LLM_MODEL: "gemini-3.5-flash-lite,gemini-3.8-flash,gemini-4-hydrogen", SUHU: "0.7", JUMLAH_INGATAN: "30",
     RINGKAS_INGATAN: "ya", MODEL_DENGAR: "small", ALAT_DENGAR: "cuda", TELITI_DENGAR: "3", JEDA_SELESAI: "0.8",
     RVC_F0: "rmvpe", RVC_FILTER: "3", PER_KALIMAT: "tidak", RAPI_MASUK: "ya", RAPI_KELUAR: "ya"},
-  quality: {OR_AKTIF: "ya", STREAM_SUARA: "ya", BISA_DISELA: "ya", LLM_MODEL: "gemini-3.8-flash,gemini-3.5-flash-lite,gemini-4-hydrogen",
+  quality: {SPONTAN: "ya", SPONTAN_PERSEN: "60", OR_AKTIF: "ya", STREAM_SUARA: "ya", BISA_DISELA: "ya", LLM_MODEL: "gemini-3.8-flash,gemini-3.5-flash-lite,gemini-4-hydrogen",
     SUHU: "0.6", JUMLAH_INGATAN: "50", RINGKAS_INGATAN: "ya", MODEL_DENGAR: "medium", ALAT_DENGAR: "cuda",
     TELITI_DENGAR: "4", JEDA_SELESAI: "0.9", RVC_F0: "rmvpe+", RVC_FILTER: "5", PER_KALIMAT: "tidak",
     RAPI_MASUK: "ya", RAPI_KELUAR: "ya"},
-  nogpu: {STREAM_SUARA: "ya", LLM_MODEL: "gemini-3.5-flash-lite,gemini-3.8-flash,gemini-4-hydrogen", SUHU: "0.7",
+  nogpu: {SPONTAN: "ya", SPONTAN_PERSEN: "70", STREAM_SUARA: "ya", LLM_MODEL: "gemini-3.5-flash-lite,gemini-3.8-flash,gemini-4-hydrogen", SUHU: "0.7",
     JUMLAH_INGATAN: "20", MODEL_DENGAR: "base", ALAT_DENGAR: "cpu", TELITI_DENGAR: "2", JEDA_SELESAI: "0.8", RVC_AKTIF: "tidak"},
 };
 const PRESET_TEKS = {
@@ -790,6 +889,26 @@ async function muat() {
     grid.append(el("div", {className: "bidang penuh", data: {kunci: "__kepribadian"}},
       el("label", {className: "judul", htmlFor: "kepribadian", textContent: tr("personality")}), t,
       el("div", {className: "bantu", textContent: tr("personality_d")})));
+  } : s[0] === "ingatan" ? grid => {
+    const pilih = el("select", {id: "c-pilih"}), teks = el("textarea", {id: "c-teks", spellcheck: false});
+    teks.style.minHeight = "200px";
+    const simpanBtn = el("button", {className: "tbl kedua kecil", type: "button", textContent: tr("notes_save")});
+    grid.append(el("div", {className: "bidang penuh"}, el("label", {className: "judul", htmlFor: "c-pilih", textContent: tr("notes")}),
+      pilih, el("div", {style: "height:12px"}), teks, el("div", {className: "baris", style: "margin-top:12px"}, simpanBtn),
+      el("div", {className: "bantu", textContent: tr("notes_d")})));
+    let daftar = [];
+    const tampil = () => { const d = daftar.find(x => x.kunci === pilih.value); teks.value = d ? d.catatan : ""; };
+    fetch("/api/catatan").then(r => r.json()).then(d => {
+      daftar = d; pilih.innerHTML = "";
+      if (!d.length) { pilih.append(el("option", {value: "", textContent: tr("notes_none")})); teks.disabled = true; simpanBtn.disabled = true; return; }
+      d.forEach(x => pilih.append(el("option", {value: x.kunci, textContent: x.nama})));
+      tampil();
+    });
+    pilih.onchange = tampil;
+    simpanBtn.onclick = async () => {
+      const h = await kirim("/api/catatan", {kunci: pilih.value, catatan: teks.value});
+      const d = daftar.find(x => x.kunci === pilih.value); if (d) d.catatan = teks.value; kabar(h.pesan);
+    };
   } : s[0] === "rvc" ? grid => grid.append(el("div", {className: "bidang penuh"},
       el("label", {className: "judul", textContent: tr("reset_title")}),
       el("button", {className: "tbl kedua kecil", type: "button", textContent: tr("reset_btn"), onclick: resetRvc}),
@@ -821,7 +940,7 @@ $("#simpan").onclick = async () => {
   const n = ubahan(), kep = n.__kepribadian; delete n.__kepribadian;
   $("#simpan").disabled = true;
   try { const h = await kirim("/api/pengaturan", kep !== undefined ? {nilai: n, kepribadian: kep} : {nilai: n});
-    kabar(h.pesan.join(" ")); await muat(); }
+    kabar(h.pesan.join(" ")); await muat(); cekSistem(); }
   catch (e) { kabar(tr("save_failed") + e); }
   $("#simpan").disabled = false;
 };
@@ -839,7 +958,7 @@ $("#tes").onclick = async () => {
 $("#lupa").onclick = async () => { if (confirm(tr("forget_confirm"))) kabar((await kirim("/api/lupa")).pesan); };
 $$("#bhs button").forEach(b => b.onclick = async () => {
   if (b.dataset.b === bhs) return;
-  await kirim("/api/pengaturan", {nilai: {BAHASA_UI: b.dataset.b}}); await muat(); status();
+  await kirim("/api/pengaturan", {nilai: {BAHASA_UI: b.dataset.b}}); await muat(); status(); cekSistem();
 });
 window.addEventListener("beforeunload", e => { if (Object.keys(ubahan()).length) e.preventDefault(); });
 
@@ -866,6 +985,13 @@ async function status() {
     log.textContent = s.log.join("\n"); if (bawah) log.scrollTop = log.scrollHeight;
   } catch (e) { ind("#i-bot", tr("bot_off"), "err"); }
 }
+async function cekSistem() {
+  try {
+    const d = await (await fetch("/api/cek")).json(), w = $("#cek"); w.innerHTML = "";
+    d.forEach(c => { const s = el("span", {className: "chip " + (c.ok ? "ok" : c.kunci === "gpu" || c.kunci === "openrouter" ? "warn" : "err"),
+      textContent: (c.ok ? "✓ " : c.kunci === "gpu" || c.kunci === "openrouter" ? "! " : "✕ ") + tr("ck_" + c.kunci)}); s.title = c.ok ? c.detail : (tr("ck_tip")[c.kunci] || c.detail); w.append(s); });
+  } catch (e) {}
+}
 async function biaya() {
   try {
     const d = await (await fetch("/api/biaya")).json(), uang = v => v == null ? "-" : "$" + Number(v).toFixed(3);
@@ -874,6 +1000,6 @@ async function biaya() {
     $("#o-balas").textContent = d.aktif ? tr("or_replies", d.balasan) : tr("or_off");
   } catch (e) {}
 }
-muat(); status(); biaya(); setInterval(status, 2000); setInterval(biaya, 30000);
+muat(); status(); biaya(); cekSistem(); setInterval(status, 2000); setInterval(biaya, 30000); setInterval(cekSistem, 15000);
 </script></body></html>
 """
