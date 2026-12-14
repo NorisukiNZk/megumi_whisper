@@ -3,6 +3,7 @@
 Perubahan langsung berlaku tanpa menjalankan ulang bot (kecuali token Discord).
 """
 import asyncio
+import datetime
 import json
 import os
 import shutil
@@ -40,32 +41,93 @@ SKEMA = [
         ("BOT_NAMA", "Nama bot", "teks", "Nama karakter bot. Bawaan Megumi."),
         ("PANGGILAN", "Panggilan untukmu", "teks", "Nama yang dipakai bot untuk memanggil pemilik, misalnya Alex."),
         ("PEMILIK_ID", "ID Discord pemilik", "teks", "Terisi otomatis saat !masuk pertama kali."),
+        ("GAYA_BAHASA", "Gaya bahasa", "segmen:baku,santai,gaul",
+         "Santai = bahasa sehari-hari tidak baku (gak, udah, aja, banget, kok, sih). Gaul = ditambah slang (anjir, mager, gabut, baper). Kalau kepribadianmu jelas mengatur gaya bahasa, kepribadian yang menang.", "penuh"),
     ]),
     ("percakapan", "Percakapan", "Seberapa alami alur ngobrolnya.", [
         ("STREAM_SUARA", "Ngomong per kalimat", "saklar",
          "Kalimat pertama langsung diucapkan sambil kalimat berikutnya dibuat. Lebih cepat, tapi memakai lebih banyak request suara."),
+        ("OTAK_MENGALIR", "Bicara sambil otak menulis", "saklar",
+         "Kalimat pertama sudah diucapkan selagi otak masih menulis sisa jawabannya. Hemat 1–2 detik, apalagi untuk cerita panjang. Perlu Ngomong per kalimat ON."),
         ("BISA_DISELA", "Bisa disela", "saklar",
          "Berhenti bicara kalau kamu mulai ngomong. Pakai headset supaya suara bot tidak dianggap menyela."),
         ("SELA_DETIK", "Lama bicara untuk menyela", "slider:0.3:2:0.1",
          "Detik. Terlalu kecil = batuk atau suara kecil ikut menyela."),
         ("JEDA_SELESAI", "Jeda selesai bicara", "slider:0.4:2.5:0.1",
          "Detik diam sebelum ucapanmu dianggap selesai. Naikkan kalau kalimatmu sering terpotong."),
+        ("JEDA_PINTAR", "Jeda pintar", "saklar",
+         "Menjawab lebih cepat kalau kalimatmu jelas selesai (misalnya pertanyaan), dan menunggu lebih lama kalau kamu berhenti di tengah (\"terus...\", \"jadi...\"). Paling enak dengan telinga di GPU.", "penuh"),
     ]),
-    ("hidup", "Terasa hidup", "Hal-hal kecil yang membuat bot terasa seperti orang sungguhan.", [
+    ("hidup_reaksi", "Reaksi", "Bunyi-bunyi kecil seperti orang yang benar-benar mendengarkan.", [
         ("SPONTAN", "Respons spontan", "saklar",
-         "Bilang \"hmm\", \"oh\", atau \"eh?\" sambil berpikir, supaya tidak ada jeda hening. Klipnya dibuat sekali lalu disimpan."),
+         "Bilang \"hmm\" kalau kamu bertanya, \"ohh, gitu\" kalau kamu cerita, \"eh, serius?\" kalau kamu kaget. Klipnya dibuat sekali lalu disimpan."),
         ("SPONTAN_PERSEN", "Seberapa sering", "slider:0:100:10", "Persen balasan yang diawali respons spontan."),
-        ("SAPA_DETIK", "Memulai obrolan setelah hening", "slider:0:600:30",
-         "Detik hening sebelum bot mengajak ngobrol duluan. 0 = mati. Sekali per masa hening."),
-        ("AUTO_MASUK", "Masuk & keluar otomatis", "saklar",
-         "Ikut masuk dan menyapa saat pemilik masuk voice channel, keluar saat semua orang pergi."),
-        ("TAHU_WAKTU", "Tahu waktu", "saklar", "Tahu jam dan hari, misalnya \"udah malam lho\"."),
-        ("BACA_NADA", "Membaca nada suara", "saklar",
-         "Memperhatikan kalau kamu bicara lebih pelan, keras, cepat, atau lambat dari biasanya."),
-        ("TAHU_AKTIVITAS", "Tahu aktivitas Discord", "saklar",
-         "Tahu kamu sedang main game atau dengar Spotify. Perlu PRESENCE INTENT di Developer Portal dan restart bot.", "penuh"),
+        ("IKUT_TAWA", "Ikut ketawa", "saklar",
+         "Kalau kamu ketawa, bot ikut ketawa kecil dulu sebelum menjawab. Perlu Tawa & desah ON di bagian Suara."),
+        ("REAKSI_TINDAKAN", "Reaksi tindakan", "saklar",
+         "Kalau kamu menyuapi, mengelus, mencolek, atau menggelitik dia lewat omongan, dia membalas dengan bunyi spontan (\"aaaa~ nyam\", \"ehehe~\", \"ih!\"), bukan narasi."),
+        ("SAHUT", "Sahutan saat kamu bercerita", "saklar",
+         "Waktu kamu cerita panjang lalu berhenti sebentar, bot nyeletuk pelan (\"iya...\", \"terus?\") tanpa memotong. Pakai headset."),
     ]),
-    ("ingatan", "Ingatan", "Berapa banyak obrolan sebelumnya yang diingat Megumi.", [
+    ("hidup_rasa", "Suasana & gaya bicara", "Bot punya perasaan sendiri dan menyesuaikan diri denganmu.", [
+        ("MOOD", "Suasana hati", "saklar",
+         "Agak ngantuk tengah malam, segar pagi hari, kadang lagi senang atau agak bete, dan agak ngambek kalau lama tidak diajak ngobrol. Ikut terdengar di suaranya."),
+        ("IKUT_ENERGI", "Ikut energimu", "saklar",
+         "Kalau kamu ngomong cepat dan semangat, suara bot ikut lebih hidup. Kalau kamu pelan dan lesu, bot ikut lembut. Perlu Membaca nada suara ON."),
+        ("PERASAAN", "Perasaan yang berlanjut", "saklar",
+         "Kalau dia ngambek, kesal, sedih, atau senang, perasaannya terbawa ke balasan berikutnya lalu reda pelan-pelan (ngambek sekitar 10–30 menit, senang beberapa jam). Minta maaf membuatnya lebih cepat luluh."),
+        ("TIDAK_SEMPURNA", "Ngomong tidak terlalu sempurna", "saklar",
+         "Sesekali ragu sebentar atau meralat satu kata di tengah kalimat, seperti orang sungguhan. Jarang (sekitar 1 dari 6 balasan), tidak pernah di awal jawaban, dan tidak dua kali berturut-turut."),
+        ("HARI_SENDIRI", "Punya hari sendiri", "saklar",
+         "Tiap hari dia punya kegiatan sendiri yang cocok dengan kepribadiannya (pagi kuliah, sore masak, dll). Kalau ditanya \"lagi ngapain?\" jawabannya konsisten seharian. Dikarang sekali sehari (1 permintaan otak)."),
+    ]),
+    ("hidup_belajar", "Belajar & berkembang", "Dia berubah pelan-pelan dari obrolan kalian, selalu dengan bukti.", [
+        ("TUMBUH", "Kepribadian yang tumbuh", "saklar",
+         "Dari obrolan kalian dia mempelajari kedekatan, panggilan, lelucon, topik favorit, dan aturan darimu. Setiap hal wajib punya kutipan asli sebagai bukti dan dicek dua kali. Dugaan baru berlaku setelah terbukti dua kali. Lihat dan hapus di halaman Ingatan."),
+        ("KISAH_HIDUP", "Tentang dirinya sendiri", "saklar",
+         "Kalau ditanya masa lalu, selera, atau pendapatnya dan belum ada jawabannya, dia mengarang yang cocok dengan kepribadiannya, lalu mencatatnya supaya selalu konsisten dari hari ke hari. Lihat dan edit di halaman Ingatan."),
+    ]),
+    ("hidup_perhatian", "Setelan perhatian", "Pengingat, janji, menanyakan kabar, tanggal penting, dan pesan yang dia kirim duluan.", [
+        ("PENGINGAT_WAKTU", "Pengingat & janji", "saklar",
+         "\"Ingetin aku jam 9 minum obat\" dan janjinya sendiri dicatat lalu ditepati, termasuk janji sebentar lagi (\"nanti aku panggil kalau udah mateng\"). Diucapkan kalau kamu di voice, ke channel yang sama kalau lewat chat, atau lewat DM."),
+        ("TANYA_KABAR", "Menanyakan kabar", "saklar",
+         "Rencana yang kamu ceritakan (\"besok aku ujian\") dicatat dengan kutipannya, lalu setelah lewat dia menanyakan kabarnya sekali: \"eh, gimana ujianmu kemarin?\". Perlu Kepribadian yang tumbuh ON."),
+        ("TANGGAL_PENTING", "Ulang tahun & tanggal penting", "saklar",
+         "Ulang tahun dan tanggal penting yang kamu sebut dicatat. Di hari itu dia mengucapkan selamat, atau kirim DM pagi hari kalau kamu belum muncul.", "penuh"),
+        ("KANGEN", "Pesan kangen", "saklar",
+         "Kalau pemilik lama tidak muncul, dia kirim satu DM singkat duluan. Paling banyak sekali per masa menghilang, tidak di jam tidur."),
+        ("KANGEN_JAM", "Kirim kangen setelah (jam)", "slider:6:168:6", "Berapa jam tidak muncul sebelum dia kirim pesan kangen."),
+    ]),
+    ("hidup_malam", "Mode malam", "Suara lebih pelan dan lembut di jam tidur.", [
+        ("MALAM", "Mode malam", "saklar", "Di jam yang diatur, suaranya lebih pelan, lembut, dan jawabannya lebih singkat."),
+        ("MALAM_BISIK", "Bisik beneran", "saklar",
+         "Berbisik sungguhan. Bisa terdengar aneh atau robot setelah lewat voice changer, jadi coba dulu."),
+        ("MALAM_MULAI", "Mulai jam", "slider:18:23:1", "Mode malam mulai jam berapa."),
+        ("MALAM_SELESAI", "Selesai jam", "slider:0:8:1", "Mode malam selesai jam berapa (pagi)."),
+    ]),
+    ("hidup_sadar", "Kesadaran", "Yang dia perhatikan darimu: waktu, aktivitas, nada suara, foto.", [
+        ("TAHU_WAKTU", "Tahu waktu", "saklar",
+         "Tahu jam dan hari (\"udah malam lho\"), dan tahu sudah berapa lama sejak terakhir ngobrol (\"udah tiga hari nggak muncul\")."),
+        ("TAHU_AKTIVITAS", "Tahu aktivitas Discord", "saklar",
+         "Tahu kamu sedang main game atau dengar Spotify, dan bisa mengomentari game yang baru kamu mulai. Perlu PRESENCE INTENT di Developer Portal dan restart bot."),
+        ("BACA_NADA", "Membaca nada suara", "saklar",
+         "Dari rekaman suaramu dia tahu kalau kamu bicara lebih pelan, keras, cepat, lambat, tinggi, rendah, datar, banyak jeda, atau sambil tertawa, dibanding kebiasaanmu sendiri. Dihitung di komputermu, gratis."),
+        ("LIHAT_FOTO", "Bisa lihat foto", "saklar",
+         "Kirim foto di channel obrolan atau DM, dia melihat dan mengomentarinya."),
+    ]),
+    ("hidup_datang", "Datang & pergi", "Kapan bot masuk, menyapa, dan pamit.", [
+        ("AUTO_MASUK", "Masuk & keluar otomatis", "saklar",
+         "Ikut masuk saat pemilik masuk voice channel, ikut pindah channel, keluar saat semua orang pergi."),
+        ("SAPA_DATANG", "Menyapa saat masuk", "saklar",
+         "Menyapa sesuai jaraknya: \"balik lagi?\" kalau baru pergi sebentar, \"ke mana aja sih...\" kalau sudah berhari-hari, suara ngantuk kalau masih pagi. Juga setelah !masuk."),
+        ("SAPA_DETIK", "Memulai obrolan setelah hening", "slider:0:600:30",
+         "Detik hening sebelum bot mengajak ngobrol duluan, selalu nyambung dengan obrolan terakhir (lagi makan: \"gimana, enak?\"). Caranya berganti-ganti: hangat, nyeletuk, cerita kecil, bergumam sendiri, atau iseng. Ditahan kalau kamu pamit sebentar atau dia punya janji yang belum ditepati. 0 = mati."),
+        ("SAPA_KALI", "Berapa kali per hening", "slider:1:5:1",
+         "Kalau kamu masih diam, bot mencoba lagi sampai sebanyak ini. Tiap ajakan berikutnya menunggu sedikit lebih lama."),
+        ("PAMIT_OTOMATIS", "Pamit sendiri", "saklar",
+         "Kalau kamu pamit (\"aku tidur dulu ya\"), bot membalas salam perpisahan lalu keluar dari voice sendiri. Tidak berlaku di mode grup.", "penuh"),
+    ]),
+    ("ingatan", "Setelan ingatan", "Berapa banyak obrolan sebelumnya yang diingat Megumi.", [
         ("JUMLAH_INGATAN", "Jumlah chat diingat", "slider:10:200:10",
          "Pesan terakhir yang dikirim ke otak. Makin banyak, makin lambat dan makin cepat kena limit."),
         ("INGAT_SEMUA", "Ingat semua", "saklar",
@@ -84,6 +146,8 @@ SKEMA = [
          "Berlaku di Gemini 3.8 dan OpenRouter.", "penuh"),
         ("MODEL_SUARA", "Model suara Gemini gratis", "teks", "Dipisah koma, dicoba berurutan.", "penuh"),
         ("OR_AKTIF", "Pakai OpenRouter", "saklar", "Matikan untuk hanya memakai suara gratis, tanpa menghapus key."),
+        ("OR_DULU", "Utamakan kecepatan", "saklar",
+         "OpenRouter dipakai lebih dulu, sebelum suara Gemini gratis. Biasanya 1,5–2,5 detik per kalimat, sedangkan Gemini gratis bisa 6–9 detik. Berbayar, tapi murah."),
         ("OR_KEY", "OpenRouter key", "rahasia", "Berbayar. Dipakai saat jatah gratis habis."),
         ("OR_MODEL", "Model OpenRouter", "teks", "Bawaan google/gemini-3.8-flash-lite-tts"),
         ("OR_VOICE", "Suara OpenRouter", "teks", "Samakan dengan Suara Gemini."),
@@ -117,8 +181,13 @@ SKEMA = [
     ("telinga", "Telinga", "Mengubah suaramu menjadi teks.", [
         ("BAHASA_DENGAR", "Bahasamu", "segmen:auto,id,ja,en", "Pilih bahasamu sendiri supaya tidak salah tebak."),
         ("ALAT_DENGAR", "Jalankan di", "segmen:cpu,cuda", "cuda = GPU, jauh lebih cepat."),
-        ("MODEL_DENGAR", "Model", "segmen:tiny,base,small,medium,large-v3-turbo", "Ke kanan = lebih akurat, lebih berat.", "penuh"),
+        ("MODEL_DENGAR", "Model", "segmen:tiny,base,small,medium,large-v3-turbo", "Ke kanan = lebih akurat, lebih berat. large-v3-turbo paling jarang salah dengar dan muat di GPU 6 GB.", "penuh"),
         ("TELITI_DENGAR", "Ketelitian", "segmen:1,2,3,4,5", "Tinggi = lebih teliti, sedikit lebih lambat."),
+        ("DENGAR_GEMINI", "Gemini ikut mendengar", "saklar",
+         "Rekaman suaramu ikut dikirim ke otak Gemini, jadi dia benar-benar mendengar nada, emosi, dan tawamu, dan salah dengar ikut terkoreksi. Sekitar 0,5–1 detik lebih lambat dan jatah lebih cepat habis."),
+        ("TELINGA_PEKA", "Kepekaan mikrofon", "slider:1:10:1",
+         "Rendah = hanya suara yang jelas dianggap omongan (napas, ketikan, dan suara latar diabaikan). "
+         "Tinggi = suara pelan ikut didengar. Turunkan kalau bot terlalu sensitif, naikkan kalau suaramu sering tidak terdengar.", "penuh"),
     ]),
     ("akses", "Akses & grup", "Siapa yang boleh memakai bot, dan mode ngobrol bareng teman.", [
         ("SIAPA_BOLEH", "Yang boleh !join", "segmen:everyone,owner,list",
@@ -127,7 +196,7 @@ SKEMA = [
         ("MODE_GRUP", "Mode grup", "saklar",
          "Dengarkan semua orang di voice channel. Bot menjawab kalau namanya dipanggil. Ingatan dipakai bersama."),
         ("LANJUT_DETIK", "Lanjut tanpa memanggil", "slider:0:60:5",
-         "Detik setelah bot menjawab, orang itu boleh lanjut tanpa menyebut nama."),
+         "Detik setelah bot menjawab, orang itu boleh lanjut tanpa menyebut nama. Bot sendiri yang menilai apakah ucapannya untuk dia; kalau bukan, dia diam."),
         ("NAMA_PANGGIL", "Nama panggilan bot", "teks",
          "Nama lain yang dianggap memanggil bot, dipisah koma. Contoh: megu, meg", "penuh"),
     ]),
@@ -137,12 +206,18 @@ SKEMA = [
 ]
 # Terjemahan Inggris untuk SKEMA (bawaan tampilan)
 SKEMA_EN = {
-    "hidup": ("Human touch", "Small things that make the bot feel like a real person."),
+    "hidup_reaksi": ("Reactions", "Little sounds, like someone who is really listening."),
+    "hidup_rasa": ("Mood & way of talking", "The bot has feelings of its own and adapts to you."),
+    "hidup_sadar": ("Awareness", "What the bot notices about you: time, activity, your tone of voice, photos."),
+    "hidup_belajar": ("Learning & growing", "It changes slowly from your conversations, always with proof."),
+    "hidup_perhatian": ("Care settings", "Reminders, promises, asking how things went, important dates, and messages it sends first."),
+    "hidup_malam": ("Night mode", "A quieter, softer voice at bedtime."),
+    "hidup_datang": ("Coming & going", "When the bot joins, says hi, and says goodbye."),
     "percakapan": ("Conversation", "How natural the conversation flow feels."),
     "akses": ("Access & group", "Who can use the bot, and chatting together with friends."),
     "otak": ("Brain", "The model that thinks up the bot's replies."),
     "karakter": ("Character", "Who the bot is, and who you are to it."),
-    "ingatan": ("Memory", "How much of the past conversation the bot remembers."),
+    "ingatan": ("Memory settings", "How much of the past conversation the bot remembers."),
     "suara": ("Voice", "Voice sources are tried in order: free Gemini, OpenRouter, then backup."),
     "rvc": ("Voice changer", "Changes the voice color with an RVC model."),
     "optimasi": ("RVC optimization", "Extra processing to keep RVC output stable."),
@@ -150,14 +225,32 @@ SKEMA_EN = {
     "discord": ("Discord", "The bot's Discord connection."),
 }
 BIDANG_EN = {
-    "SPONTAN": ("Spontaneous reactions", "Says \"hmm\", \"oh\" or \"huh?\" while thinking, so there's no silent gap. Clips are made once and reused."),
+    "SPONTAN": ("Spontaneous reactions", "Says \"hmm\" when you ask something, \"oh, I see\" when you tell a story, \"wait, really?\" when you're surprised. Clips are made once and reused."),
+    "IKUT_TAWA": ("Laughs along", "When you laugh, the bot laughs a little before answering. Needs Laughs & sighs ON in Voice."),
+    "REAKSI_TINDAKAN": ("Reacts to actions", "When you feed, pat, poke or tickle it in words, it answers with spontaneous sounds (\"aaah~ nom\", \"ehehe~\", \"hey!\"), not narration."),
+    "TUMBUH": ("Growing personality", "From your conversations it learns your closeness, nicknames, inside jokes, favorite topics and your rules. Every item needs a real quote as proof and is checked twice. Guesses only count after a second proof. See and delete them on the Memory page."),
+    "KISAH_HIDUP": ("About itself", "Asked about its past, tastes or opinions with nothing written yet, it makes up answers that fit its personality, then records them so they stay consistent day after day. See and edit them on the Memory page."),
+    "SAHUT": ("Listening sounds", "When you tell a long story and pause briefly, the bot quietly says \"mm-hm\" or \"and then?\" without cutting in. Use headphones."),
+    "MOOD": ("Mood", "A bit sleepy late at night, fresh in the morning, some days happy or a bit grumpy, and a little sulky if you haven't talked in a while. You can hear it in the voice."),
+    "IKUT_ENERGI": ("Matches your energy", "Speak fast and excited and the bot sounds livelier. Speak slowly and tired and it gets softer. Needs Reads your tone ON."),
+    "TIDAK_SEMPURNA": ("Imperfect speech", "Now and then hesitates or corrects one word mid-sentence, like a real person. Rare (about 1 in 6 replies), never at the start of a reply, never twice in a row."),
+    "PERASAAN": ("Feelings that linger", "When it sulks, gets annoyed, sad or happy, the feeling carries into the next replies and fades slowly (sulking about 10-30 minutes, happiness a few hours). Saying sorry makes it soften sooner."),
+    "HARI_SENDIRI": ("Its own day", "Every day it has its own activities that fit its personality (class in the morning, cooking in the evening...). Ask \"what are you doing?\" and the answer stays consistent all day. Planned once a day (1 brain request)."),
+    "LIHAT_FOTO": ("Sees photos", "Send a photo in the chat channel or a DM and it looks at it and comments."),
+    "SAPA_DATANG": ("Says hi when joining", "Greets based on how long you've been gone: \"back already?\" after a short break, \"where have you been...\" after days, sleepy in the morning. Also after !join."),
+    "TANYA_KABAR": ("Asks how it went", "Plans you mention (\"I have an exam tomorrow\") are saved with the quote, and afterwards it asks once: \"hey, how did your exam go?\". Needs Growing personality ON."),
+    "DENGAR_GEMINI": ("Gemini listens too", "Your voice recording is sent to the Gemini brain too, so it really hears your tone, emotion and laughter, and mishearings get corrected. About 0.5-1 s slower and uses quota faster."),
+    "PAMIT_OTOMATIS": ("Says goodbye and leaves", "When you say goodbye (\"I'm off to bed\"), the bot says bye and leaves the voice channel on its own. Not in group mode."),
+    "JEDA_PINTAR": ("Smart pause", "Answers sooner when your sentence is clearly finished (like a question), and waits longer when you stop mid-sentence (\"and then...\", \"so...\"). Works best with the ears on the GPU."),
     "SPONTAN_PERSEN": ("How often", "Percent of replies that start with a spontaneous reaction."),
-    "SAPA_DETIK": ("Start talking after silence", "Seconds of silence before the bot starts a conversation. 0 = off. Once per silence."),
-    "AUTO_MASUK": ("Auto join & leave", "Joins and says hi when the owner joins a voice channel, leaves when everyone is gone."),
-    "TAHU_WAKTU": ("Knows the time", "Knows the time and day, like \"it's late, you know\"."),
-    "BACA_NADA": ("Reads your tone", "Notices when you speak quieter, louder, faster or slower than usual."),
-    "TAHU_AKTIVITAS": ("Knows your Discord activity", "Knows when you're playing a game or listening to Spotify. Needs PRESENCE INTENT in the Developer Portal and a bot restart."),
+    "SAPA_DETIK": ("Start talking after silence", "Seconds of silence before the bot starts talking, always tied to what you last talked about (eating: \"so, is it good?\"). The way varies: warm, a remark, a little story, muttering to itself, or teasing. Held back while you're away for a bit or it has a promise to keep. 0 = off."),
+    "SAPA_KALI": ("Times per silence", "If you're still quiet, the bot tries again up to this many times. Each next try waits a bit longer."),
+    "AUTO_MASUK": ("Auto join & leave", "Joins when the owner joins a voice channel, follows when they switch channels, leaves when everyone is gone."),
+    "TAHU_WAKTU": ("Knows the time", "Knows the time and day (\"it's late, you know\"), and how long it's been since you last talked (\"haven't seen you in three days\")."),
+    "BACA_NADA": ("Reads your tone", "From your voice it notices when you speak quieter, louder, faster, slower, higher, lower, flatter, with many pauses, or while laughing, compared with your own usual way. Computed on your PC, free."),
+    "TAHU_AKTIVITAS": ("Knows your Discord activity", "Knows when you're playing a game or listening to Spotify, and can comment on a game you just started. Needs PRESENCE INTENT in the Developer Portal and a bot restart."),
     "STREAM_SUARA": ("Speak sentence by sentence", "Speaks the first sentence right away while the next one is made. Faster, but uses more voice requests."),
+    "OTAK_MENGALIR": ("Speak while the brain writes", "Starts speaking the first sentence while the brain is still writing the rest. Saves 1-2 seconds, more on long stories. Needs Speak sentence by sentence ON."),
     "BISA_DISELA": ("Can be interrupted", "Stops talking when you start speaking. Use headphones so the bot's own voice doesn't count as interrupting."),
     "SELA_DETIK": ("Speech needed to interrupt", "Seconds. Too low = coughs or small noises interrupt too."),
     "JEDA_SELESAI": ("End-of-speech pause", "Seconds of silence before your sentence counts as finished. Raise it if you get cut off."),
@@ -166,7 +259,7 @@ BIDANG_EN = {
     "SIAPA_BOLEH": ("Who can !join", "everyone = anyone, owner = owner only, list = owner and the IDs below."),
     "DAFTAR_IZIN": ("Allowed IDs", "Discord IDs, comma separated."),
     "MODE_GRUP": ("Group mode", "Listens to everyone in the voice channel. The bot answers when its name is called. Shared memory."),
-    "LANJUT_DETIK": ("Continue without calling", "Seconds after the bot answers when that person can keep talking without saying its name."),
+    "LANJUT_DETIK": ("Continue without calling", "Seconds after the bot answers when that person can keep talking without saying its name. The bot judges whether it was meant for it, and stays quiet if not."),
     "NAMA_PANGGIL": ("Bot nicknames", "Other names that count as calling the bot, comma separated. Example: megu, meg"),
     "LLM_MODEL": ("Brain model order", "Comma separated, tried from the left. Use lokal for llama.cpp. Example: gemini-3.5-flash-lite,gemini-3.8-flash"),
     "SUHU": ("Creativity", "Low = follows the personality more closely and consistently. High = freer and more varied."),
@@ -175,6 +268,15 @@ BIDANG_EN = {
     "LLM_URL": ("Gemini API address", ""),
     "LOKAL_URL": ("llama.cpp server address", "Default http://localhost:8080/v1"),
     "BOT_NAMA": ("Bot name", "The bot character's name. Default Megumi."),
+    "GAYA_BAHASA": ("Language style", "Santai = everyday informal Indonesian (gak, udah, aja, banget, kok, sih). Gaul = plus slang (anjir, mager, gabut, baper). English and Japanese become casual too. If your personality clearly sets the language style, the personality wins."),
+    "PENGINGAT_WAKTU": ("Reminders & promises", "\"Remind me at 9 to take my medicine\" and its own promises are saved and kept, including short ones (\"I'll call you when it's ready\"). Spoken if you're in voice, sent to the same channel if you're chatting, or as a DM."),
+    "TANGGAL_PENTING": ("Birthdays & important dates", "Birthdays and important dates you mention are saved. On the day it congratulates you, or sends a DM in the morning if you haven't shown up."),
+    "KANGEN": ("Missing you", "If the owner hasn't shown up for a while, it sends one short DM first. At most once per absence, never at night."),
+    "KANGEN_JAM": ("Send after (hours)", "How many hours of absence before it sends a 'missing you' message."),
+    "MALAM": ("Night mode", "During the set hours its voice is quieter and softer, and replies are shorter."),
+    "MALAM_BISIK": ("Real whisper", "Actually whispers. Can sound odd or robotic through the voice changer, so try it first."),
+    "MALAM_MULAI": ("Starts at", "Hour night mode starts."),
+    "MALAM_SELESAI": ("Ends at", "Hour night mode ends (morning)."),
     "PANGGILAN": ("What to call you", "The name the bot uses for its owner, for example Alex."),
     "PEMILIK_ID": ("Owner Discord ID", "Filled in automatically on the first !join."),
     "JUMLAH_INGATAN": ("Messages remembered", "Recent messages sent to the brain. More = slower and hits rate limits sooner."),
@@ -184,6 +286,7 @@ BIDANG_EN = {
     "INTONASI": ("Intonation", "Fixed speaking style, English works best. Example: soft, calm, slightly sleepy, gentle. Applies to Gemini 3.8 and OpenRouter."),
     "MODEL_SUARA": ("Free Gemini voice models", "Comma separated, tried in order."),
     "OR_AKTIF": ("Use OpenRouter", "Turn off to use free voices only, without removing the key."),
+    "OR_DULU": ("Prefer speed", "Use OpenRouter first, before the free Gemini voices. Usually 1.5-2.5 s per sentence, while free Gemini can take 6-9 s. Paid, but cheap."),
     "OR_KEY": ("OpenRouter key", "Paid. Used when the free quota runs out."),
     "OR_MODEL": ("OpenRouter model", "Default google/gemini-3.8-flash-lite-tts"),
     "OR_VOICE": ("OpenRouter voice", "Match the Gemini voice."),
@@ -210,8 +313,9 @@ BIDANG_EN = {
     "BANDINGKAN": ("A/B test", "Voice test plays without RVC first, then with RVC."),
     "BAHASA_DENGAR": ("Your language", "Pick your own language so it doesn't guess wrong."),
     "ALAT_DENGAR": ("Run on", "cuda = GPU, much faster."),
-    "MODEL_DENGAR": ("Model", "Further right = more accurate, heavier."),
+    "MODEL_DENGAR": ("Model", "Further right = more accurate, heavier. large-v3-turbo mishears the least and fits a 6 GB GPU."),
     "TELITI_DENGAR": ("Accuracy", "Higher = more careful, slightly slower."),
+    "TELINGA_PEKA": ("Mic sensitivity", "Low = only clear speech counts (breathing, typing and background noise are ignored). High = quiet speech is heard too. Lower it if the bot is too sensitive, raise it if your voice is often missed."),
     "DISCORD_TOKEN": ("Bot token", "After changing it, the bot needs a restart."),
 }
 
@@ -317,7 +421,7 @@ async def mulai(b):
             "bot": str(b.bot.user) if b.bot.user else None,
             "voice": voice,
             "rvc": bool(b.rvc), "rvc_nyala": b.rvc_nyala(), "dengar": b.nama_whisper,
-            "limit": limit, "sibuk": bool(proses),
+            "limit": limit, "sibuk": bool(proses), "belajar": b.versi_belajar["n"],
             "log": list(b.catatan)[-120:],
         })
 
@@ -441,12 +545,234 @@ async def mulai(b):
         u = b.bot.get_user(int(kunci_)) if kunci_.isdigit() else None
         return u.display_name if u else kunci_
 
+    def daftar_orang():
+        kunci_set = {f.stem[5:] for f in b.FOLDER_DATA.glob("chat_*.json")}
+        kunci_set |= {f.stem[6:] for f in b.FOLDER_DATA.glob("notes_*.json")}
+        kunci_set |= {f.stem[7:] for f in b.FOLDER_DATA.glob("growth_*.json") if not f.stem.startswith("growth_blocked_")}
+        return sorted(k for k in kunci_set if k and all(c.isalnum() or c == "_" for c in k))
+
+    def kunci_sah(kunci_):
+        kunci_ = str(kunci_ or "")
+        if not kunci_ or not all(c.isalnum() or c == "_" for c in kunci_):
+            raise web.HTTPBadRequest()
+        return kunci_
+
     async def catatan_daftar(_):
         hasil = []
-        for f in sorted(b.FOLDER_DATA.glob("notes_*.json")):
-            kunci_ = f.stem[6:]
-            hasil.append({"kunci": kunci_, "nama": nama_kunci(kunci_), "catatan": b.baca_catatan(kunci_)["catatan"]})
+        for kunci_ in daftar_orang():
+            hasil.append({"kunci": kunci_, "nama": nama_kunci(kunci_), "catatan": b.baca_catatan(kunci_)["catatan"],
+                          "pesan": len(b.baca_ingatan(kunci_))})
         return web.json_response(hasil)
+
+    async def proses_sekarang(req):
+        """Tombol Ringkas & refleksi sekarang: perbarui catatan, perkembangan, dan kisah hidup."""
+        kunci_ = kunci_sah((await req.json()).get("kunci"))
+        riwayat = b.baca_ingatan(kunci_)
+        if not riwayat:
+            return web.json_response({"pesan": t("gui_process_empty")})
+        catatan = b.baca_catatan(kunci_)
+        sampai = min(catatan["sampai"], len(riwayat))
+        potongan = riwayat[sampai:] if len(riwayat) - sampai >= 2 else riwayat[-60:]
+        ok = await b.perbarui_catatan(kunci_, potongan[-120:], len(riwayat))
+        perubahan = []
+        if b.TUMBUH or b.KISAH_HIDUP:
+            perubahan = await b.refleksi(kunci_, riwayat[-40:], len(riwayat), len(riwayat), tunggu=True) or []
+        return web.json_response({"pesan": t("gui_processed", notes=t("gui_yes") if ok else t("gui_no"),
+                                             n=len(perubahan)),
+                                  "catatan": b.baca_catatan(kunci_)["catatan"], "perubahan": perubahan})
+
+    async def kisah_ambil(_):
+        return web.json_response(b.baca_kisah()["kisah"])
+
+    async def kisah_simpan(req):
+        """Kisah hidup ditulis ulang dari teks (satu baris = satu hal). Bukti baris lama tetap disimpan."""
+        teks = str((await req.json()).get("teks", ""))[:20000]
+        lama = {b._norm(k["isi"]): k for k in b.baca_kisah()["kisah"]}
+        baru = []
+        for baris in teks.splitlines():
+            isi = baris.strip().lstrip("-• ").strip()
+            if not isi:
+                continue
+            baru.append(lama.get(b._norm(isi)) or {"isi": isi[:300], "kutipan": "", "tanggal":
+                                                   time.strftime("%Y-%m-%d"), "dari": "manual"})
+        b._tulis_json(b.file_kisah(), {"kisah": baru})
+        return web.json_response({"pesan": t("gui_story_saved", n=len(baru))})
+
+    async def tumbuh_ambil(req):
+        kunci_ = kunci_sah(req.query.get("kunci"))
+        d = b.baca_tumbuh(kunci_)
+        for p in d["poin"]:
+            p["aktif"] = b.poin_aktif(p)
+        return web.json_response({"data": d, "blokir": b.baca_blokir(kunci_), "orang": [
+            {"kunci": k, "nama": nama_kunci(k)} for k in daftar_orang()]})
+
+    async def tumbuh_ubah(req):
+        q = await req.json()
+        kunci_ = kunci_sah(q.get("kunci"))
+        d, blokir, aksi = b.baca_tumbuh(kunci_), b.baca_blokir(kunci_), q.get("aksi")
+        if aksi == "hapus":  # hapus poin dan jangan pernah dipelajari lagi
+            p = next((p for p in d["poin"] if p["id"] == q.get("id")), None)
+            if p:
+                d["poin"].remove(p)
+                blokir.append(p["isi"])
+        elif aksi == "pasti":
+            for p in d["poin"]:
+                if p["id"] == q.get("id"):
+                    p["kepastian"] = "pasti"
+        elif aksi == "kedekatan":
+            d["kedekatan"] = max(1, min(5, int(q.get("nilai", 2))))
+        elif aksi == "hapus_contoh":
+            i = int(q.get("i", -1))
+            if 0 <= i < len(d["contoh"]):
+                d["contoh"].pop(i)
+        elif aksi == "buka_blokir":
+            i = int(q.get("i", -1))
+            if 0 <= i < len(blokir):
+                blokir.pop(i)
+        elif aksi == "kunci":
+            d["kunci_kedekatan"] = not d.get("kunci_kedekatan")
+        elif aksi == "reset":
+            d = {"sampai": d["sampai"]}
+        else:
+            raise web.HTTPBadRequest()
+        b._tulis_json(b.file_tumbuh(kunci_), d)
+        b._tulis_json(b.file_blokir(kunci_), blokir)
+        b.tandai_belajar()
+        return web.json_response({"pesan": t("gui_growth_saved")})
+
+    async def statistik(req):
+        return web.json_response(b.statistik(kunci_sah(req.query.get("kunci"))))
+
+    async def belajar_mulai(req):
+        kunci_ = kunci_sah((await req.json()).get("kunci"))
+        if not b.baca_ingatan(kunci_):
+            return web.json_response({"pesan": t("gui_process_empty")})
+        asyncio.create_task(b.pelajari_semua(kunci_))
+        return web.json_response({"pesan": t("gui_learn_started")})
+
+    async def belajar_progres(req):
+        return web.json_response(b.progres_belajar.get(kunci_sah(req.query.get("kunci")), {}))
+
+    def ke_angka(x):
+        return int(x) if str(x).isdigit() else x
+
+    async def pengingat_ambil(_):
+        daftar = b._baca_json(b.file_pengingat(), [])
+        for r in daftar:
+            r["nama"] = nama_kunci(str(r["user_id"]))
+        return web.json_response(sorted(daftar, key=lambda r: (r.get("selesai", False), r["waktu"])))
+
+    async def pengingat_ubah(req):
+        q = await req.json()
+        daftar = b._baca_json(b.file_pengingat(), [])
+        if q.get("aksi") == "hapus":
+            daftar = [r for r in daftar if r["id"] != q.get("id")]
+        elif q.get("aksi") == "tambah":
+            uid = ke_angka(kunci_sah(q.get("user_id")))
+            if not b.tambah_pengingat(uid, str(q.get("waktu", "")).replace("T", " "), str(q.get("isi", "")).strip()):
+                return web.json_response({"pesan": t("gui_reminder_bad")})
+            daftar = b._baca_json(b.file_pengingat(), [])
+        b._tulis_json(b.file_pengingat(), daftar)
+        b.tandai_belajar()
+        return web.json_response({"pesan": t("gui_saved_short")})
+
+    async def tanggal_ambil(_):
+        daftar = b._baca_json(b.file_tanggal(), [])
+        for x in daftar:
+            x["nama"] = nama_kunci(str(x["user_id"]))
+        return web.json_response(sorted(daftar, key=lambda x: x["tgl"]))
+
+    async def tanggal_ubah(req):
+        q = await req.json()
+        if q.get("aksi") == "hapus":
+            b._tulis_json(b.file_tanggal(), [x for x in b._baca_json(b.file_tanggal(), []) if x["id"] != q.get("id")])
+        elif q.get("aksi") == "tambah":
+            uid = ke_angka(kunci_sah(q.get("user_id")))
+            if not b.tambah_tanggal(uid, str(q.get("tgl", "")), str(q.get("isi", "")).strip()):
+                return web.json_response({"pesan": t("gui_date_bad")})
+        b.tandai_belajar()
+        return web.json_response({"pesan": t("gui_saved_short")})
+
+    def orang_utama(diminta=""):
+        """Orang yang ditampilkan di dashboard: yang diminta, pemilik, atau yang terakhir ngobrol."""
+        orang = daftar_orang()
+        if diminta in orang:
+            return diminta, orang
+        pemilik = str(b.PEMILIK_ID or "")
+        if pemilik in orang:
+            return pemilik, orang
+        terakhir = b.baca_terakhir()
+        return (max(orang, key=lambda k: max(terakhir.get(k, 0), terakhir.get("u" + k, 0))) if orang else ""), orang
+
+    async def ringkas(req):
+        """Dashboard: hubungan, perasaan, yang akan datang, dan harinya bot."""
+        kunci_, orang = orang_utama(req.query.get("kunci", ""))
+        hasil = {"kunci": kunci_, "orang": [{"kunci": k, "nama": nama_kunci(k)} for k in orang], "bot": b.BOT_NAMA,
+                 "pengingat": [], "rencana": [], "tanggal": None, "perasaan": None, "hari": None}
+        sekarang = time.time()
+        if kunci_:
+            d = b.baca_tumbuh(kunci_)
+            hasil["statistik"] = b.statistik(kunci_)
+            hasil["kedekatan"] = d["kedekatan"]
+            aktif = [p for p in d["poin"] if b.poin_aktif(p)]
+            hasil["poin"] = [{"isi": p["isi"], "jenis": p["jenis"], "pasti": p.get("kepastian") == "pasti"}
+                             for p in sorted(aktif, key=lambda p: p.get("diubah", ""), reverse=True)[:3]]
+            r = b._baca_json(b.file_perasaan(), {}).get(kunci_)
+            if b.PERASAAN and r and b._rasa_sekarang(r) > 0:
+                hasil["perasaan"] = {"rasa": r["rasa"], "sejak": r["sejak"], "alasan": r.get("alasan", ""),
+                                     "kuat": round(b._rasa_sekarang(r), 2)}
+            hasil["rencana"] = [x for x in d.get("rencana", []) if x.get("status") == "menunggu"][:5]
+            hasil["pengingat"] = sorted([x for x in b._baca_json(b.file_pengingat(), [])
+                                         if not x.get("selesai") and str(x["user_id"]) == kunci_],
+                                        key=lambda x: x["waktu"])[:4]
+            hari_ini = datetime.date.today()
+            berikut = []
+            for x in b._baca_json(b.file_tanggal(), []):
+                if str(x["user_id"]) != kunci_:
+                    continue
+                bulan, tgl = (int(v) for v in x["tgl"].split("-"))
+                for th in (hari_ini.year, hari_ini.year + 1):
+                    try:
+                        kapan = datetime.date(th, bulan, tgl)
+                    except ValueError:
+                        continue
+                    if kapan >= hari_ini:
+                        berikut.append({"isi": x["isi"], "tgl": x["tgl"], "hari": (kapan - hari_ini).days})
+                        break
+            hasil["tanggal"] = min(berikut, key=lambda x: x["hari"]) if berikut else None
+        hari = b._baca_json(b.file_hari(), {})
+        if b.HARI_SENDIRI and hari.get("tgl") == b.tanggal_hari().isoformat():
+            hasil["hari"] = {"jadwal": hari["jadwal"], "jam": datetime.datetime.now().strftime("%H:%M")}
+        hasil["waktu"] = sekarang
+        return web.json_response(hasil)
+
+    async def rencana_ambil(_):
+        hasil = []
+        for k in daftar_orang():
+            for x in b.baca_tumbuh(k).get("rencana", []):
+                hasil.append({**x, "kunci": k, "nama": nama_kunci(k)})
+        urut = {"menunggu": 0, "ditanya": 1, "lewat": 2}
+        return web.json_response(sorted(hasil, key=lambda x: (urut.get(x.get("status"), 3), x["tgl"])))
+
+    async def rencana_ubah(req):
+        q = await req.json()
+        kunci_ = kunci_sah(q.get("kunci"))
+        d = b.baca_tumbuh(kunci_)
+        if q.get("aksi") == "hapus":
+            d["rencana"] = [x for x in d.get("rencana", []) if x["id"] != q.get("id")]
+        elif q.get("aksi") == "selesai":
+            for x in d.get("rencana", []):
+                if x["id"] == q.get("id"):
+                    x["status"] = "lewat"
+        else:
+            raise web.HTTPBadRequest()
+        b._tulis_json(b.file_tumbuh(kunci_), d)
+        b.tandai_belajar()
+        return web.json_response({"pesan": t("gui_saved_short")})
+
+    async def ekspor(_):
+        return web.Response(body=b.ekspor_jsonl().encode("utf-8"), content_type="application/jsonl",
+                            headers={"Content-Disposition": 'attachment; filename="megumi-whisper-chats.jsonl"'})
 
     async def catatan_simpan(req):
         d = await req.json()
@@ -490,7 +816,9 @@ async def mulai(b):
 
     async def lupa(_):
         jumlah = 0
-        for f in list(b.FOLDER_DATA.glob("chat_*.json")) + list(b.FOLDER_DATA.glob("notes_*.json")):
+        for f in (list(b.FOLDER_DATA.glob("chat_*.json")) + list(b.FOLDER_DATA.glob("notes_*.json"))
+                  + list(b.FOLDER_DATA.glob("last_seen.json"))
+                  + [f for f in b.FOLDER_DATA.glob("growth_*.json") if not f.stem.startswith("growth_blocked_")]):
             f.unlink(missing_ok=True)
             jumlah += 1
         return web.json_response({"pesan": t("gui_forgot", n=jumlah)})
@@ -516,6 +844,22 @@ async def mulai(b):
     app.router.add_get("/api/catatan", catatan_daftar)
     app.router.add_get("/api/cek", cek_sistem)
     app.router.add_post("/api/catatan", catatan_simpan)
+    app.router.add_post("/api/proses", proses_sekarang)
+    app.router.add_get("/api/kisah", kisah_ambil)
+    app.router.add_post("/api/kisah", kisah_simpan)
+    app.router.add_get("/api/tumbuh", tumbuh_ambil)
+    app.router.add_post("/api/tumbuh", tumbuh_ubah)
+    app.router.add_get("/api/ekspor", ekspor)
+    app.router.add_get("/api/statistik", statistik)
+    app.router.add_post("/api/belajar", belajar_mulai)
+    app.router.add_get("/api/belajar", belajar_progres)
+    app.router.add_get("/api/pengingat", pengingat_ambil)
+    app.router.add_post("/api/pengingat", pengingat_ubah)
+    app.router.add_get("/api/tanggal", tanggal_ambil)
+    app.router.add_get("/api/ringkas", ringkas)
+    app.router.add_get("/api/rencana", rencana_ambil)
+    app.router.add_post("/api/rencana", rencana_ubah)
+    app.router.add_post("/api/tanggal", tanggal_ubah)
 
     port = int(os.getenv("GUI_PORT", "8000") or 8000)
     runner = web.AppRunner(app, access_log=None)
@@ -559,27 +903,35 @@ a{color:var(--link)}
 .ind .titik{display:inline-block;width:10px;height:10px;margin-right:8px;background:var(--dis);vertical-align:1px}
 .ind.on .titik{background:#2BD62B}.ind.warn .titik{background:var(--warn)}.ind.err .titik{background:var(--err)}
 /* ---------- tata letak ---------- */
-.rangka{display:grid;grid-template-columns:220px minmax(0,1fr) 380px;align-items:start;min-height:calc(100vh - 80px)}
-nav{position:sticky;top:85px;border-right:3px solid var(--k);min-height:calc(100vh - 85px);padding:24px 0}
-nav a{display:flex;gap:12px;padding:10px 24px;color:var(--k);text-decoration:none;font:600 15px/1.4 var(--b)}
-nav a i{font:12px/1.6 var(--m);font-style:normal}
-nav a:hover{text-decoration:underline}
-nav a.aktif{background:var(--k);color:var(--w)}
-main{padding:40px 40px 140px;min-width:0}
-aside{position:sticky;top:85px;border-left:3px solid var(--k);min-height:calc(100vh - 85px);max-height:calc(100vh - 85px);overflow:auto}
+.rangka{display:grid;grid-template-columns:260px minmax(0,1fr);align-items:start;min-height:calc(100vh - 85px)}
+nav{position:sticky;top:85px;border-right:3px solid var(--k);height:calc(100vh - 85px);overflow:auto;padding:8px 0 120px}
+nav .grup{font:11px/1 var(--m);letter-spacing:2px;text-transform:uppercase;padding:24px 24px 8px}
+nav a{display:flex;align-items:center;gap:12px;padding:9px 24px;color:var(--k);text-decoration:none;font:600 15px/1.4 var(--b);border-left:5px solid transparent}
+nav a:hover{background:var(--hov)}
+nav a.aktif{background:var(--k);color:var(--w);border-left-color:var(--warn)}
+nav .lencana{margin-left:auto;background:var(--warn);color:var(--k);border:2px solid var(--k);font:700 11px/1.4 var(--m);padding:0 7px}
+nav a.aktif .lencana{border-color:var(--w)}
+main{padding:40px 48px 140px;min-width:0;max-width:1240px}
+.halaman{display:none}.halaman.tampil{display:block}
+.judul-hal{border-bottom:5px solid var(--k);padding-bottom:20px;margin-bottom:40px}
+.judul-hal small{display:block;font:12px var(--m);letter-spacing:2px;text-transform:uppercase;margin-bottom:8px}
+.judul-hal h1{font:48px/1 var(--h);margin:0;text-transform:uppercase;letter-spacing:-1px}
+.judul-hal p{margin:14px 0 0;max-width:760px;font-size:16px}
+.dua{display:grid;grid-template-columns:1fr 1fr;gap:0 40px}
+.panel-isi{padding:24px}
+.panel-isi .baris{display:flex;gap:8px;margin-top:16px;flex-wrap:wrap}
 /* ---------- bagian ---------- */
 .bagian{border:3px solid var(--k);margin-bottom:40px;background:var(--w)}
 .bagian>header{display:flex;align-items:baseline;gap:16px;padding:20px 24px;border-bottom:3px solid var(--k)}
-.bagian>header i{font:13px var(--m);font-style:normal}
-.bagian h2{font:32px/1.1 var(--h);margin:0;text-transform:uppercase}
-.bagian>header p{margin:0 0 0 auto;font-size:14px;max-width:46%;text-align:right}
+.bagian h2{font:26px/1.1 var(--h);margin:0;text-transform:uppercase}
+.bagian>header p{margin:0 0 0 auto;font-size:14px;max-width:52%;text-align:right}
 .isi{display:grid;grid-template-columns:1fr 1fr;gap:3px;background:var(--k)}
 .bidang{padding:20px 24px;background:var(--w);min-width:0}
 .bidang.penuh{grid-column:1/-1}
 .bidang.ubah{background:#FFF7E6;box-shadow:inset 5px 0 0 var(--warn)}
 label.judul{display:block;font:14px/1.3 var(--h);text-transform:uppercase;letter-spacing:.5px;margin-bottom:8px}
 .bantu{font:12px/1.4 var(--b);margin-top:8px}
-input[type=text],input[type=password],select,textarea{width:100%;background:var(--sunk);color:var(--k);border:3px solid var(--k);padding:10px 12px;font:15px/1.5 var(--m);appearance:none}
+input[type=date],input[type=datetime-local],input[type=text],input[type=password],select,textarea{width:100%;background:var(--sunk);color:var(--k);border:3px solid var(--k);padding:10px 12px;font:15px/1.5 var(--m);appearance:none}
 input[type=text]:hover,input[type=password]:hover,select:hover,textarea:hover{background:var(--hov)}
 input[type=text]:focus,input[type=password]:focus,select:focus,textarea:focus{outline:none;border-width:5px;padding:8px 10px}
 select{background-image:linear-gradient(45deg,transparent 50%,#000 50%),linear-gradient(135deg,#000 50%,transparent 50%);background-position:calc(100% - 20px) 50%,calc(100% - 14px) 50%;background-size:6px 6px;background-repeat:no-repeat;padding-right:36px}
@@ -632,6 +984,50 @@ input[type=range]:focus{outline:none}input[type=range]:focus::-webkit-slider-thu
 .cek{border-top:3px solid var(--k);padding:16px 24px;display:flex;gap:16px;align-items:center;flex-wrap:wrap}
 .cek>b{font:11px var(--m);letter-spacing:2px;text-transform:uppercase}
 #cek{display:flex;gap:8px;flex-wrap:wrap}
+.poin{border:3px solid var(--k);padding:12px 16px;margin-top:10px}
+.radar-wadah{margin-bottom:20px}.radar{width:100%;max-width:520px;display:block;margin:8px 0}
+.radar-label{font:700 12px var(--m);letter-spacing:1px;text-transform:uppercase;fill:#000}
+.radar-nilai{font:700 18px var(--h);fill:#000}
+.radar-info{display:flex;gap:0;border:3px solid var(--k);width:fit-content;max-width:100%;flex-wrap:wrap;margin-bottom:8px}
+.radar-info>div{padding:10px 16px;border-right:3px solid var(--k)}.radar-info>div:last-child{border-right:0}
+.radar-info b{display:block;font:11px var(--m);letter-spacing:1px;text-transform:uppercase}.radar-info strong{font:20px var(--h)}
+.form3{display:grid;grid-template-columns:1fr 1fr 2fr;gap:12px}
+.form4{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr) minmax(0,2fr) auto;gap:12px;align-items:stretch}
+.form4 .tbl{height:auto}
+@media (max-width:860px){.form3,.form4{grid-template-columns:1fr}}
+.daftar{border:3px solid var(--k)}
+.daftar>div{display:flex;gap:16px;align-items:center;padding:12px 16px;border-bottom:2px solid var(--k)}
+.daftar>div:last-child{border-bottom:0}
+.daftar .utama-d{flex:1;min-width:0}
+.daftar .utama-d strong{font:700 14px/1.4 var(--m)}
+.daftar .utama-d small{display:block;font:13px/1.45 var(--b);margin-top:2px;overflow-wrap:anywhere}
+.daftar .aksi{display:flex;gap:8px;flex:none}
+.daftar.redup>div{opacity:.6}
+.kosong{font:13px/1.5 var(--b);padding:12px 16px;border:3px dashed var(--k)}
+.sub{display:block;font:14px/1.3 var(--h);text-transform:uppercase;letter-spacing:.5px;margin:28px 0 10px}
+.sub:first-child{margin-top:0}
+.tumbuh-grid{display:grid;grid-template-columns:minmax(0,5fr) minmax(0,6fr);gap:0 40px;align-items:start}
+@media (max-width:1100px){.tumbuh-grid{grid-template-columns:1fr}}
+.poin-kepala{display:flex;gap:10px;align-items:flex-start}
+.poin-kepala .judul-p{flex:1;min-width:0}
+.poin-kepala .judul-p strong{display:block;margin-top:6px}
+.poin-kepala .aksi{display:flex;gap:8px;flex:none;flex-wrap:wrap;justify-content:flex-end}
+.pilih-orang{display:flex;align-items:center;gap:20px;padding:16px 24px;margin-bottom:40px;background:var(--k);color:var(--w);border:3px solid var(--k)}
+.pilih-orang label{font:16px var(--h);text-transform:uppercase;white-space:nowrap}
+.pilih-orang select{max-width:440px}
+.pilih-orang small{font:12px/1.4 var(--m);margin-left:auto}
+.bagian>header .kanan-h{margin-left:auto;display:flex;gap:10px;align-items:center}
+.bagian>header .kanan-h select{width:auto;min-width:160px;padding-top:4px;padding-bottom:4px}
+.lvl{display:flex;align-items:center;gap:16px;flex-wrap:wrap;border-top:3px solid var(--k);padding:16px 24px}
+.lvl strong{font:34px/1 var(--h)}
+.lvl b{font:11px var(--m);letter-spacing:2px;text-transform:uppercase;display:block}
+.lvl>div{min-width:0}
+.lvl>div+div{border-left:3px solid var(--k);padding-left:16px}
+.lvl strong+small{margin-left:4px}
+.poin strong{font-size:15px}.poin ul{margin:8px 0 0;padding-left:20px;font-size:13px}
+.poin .baris{margin-top:10px}.chip{display:inline-block}
+details summary{cursor:pointer;font:12px var(--m);letter-spacing:1px;text-transform:uppercase}
+details ul{font-size:13px;padding-left:20px}
 .kartu2{display:grid;grid-template-columns:1fr 1fr;border:3px solid var(--k)}
 .kartu2>div{padding:12px 14px}.kartu2>div:first-child{border-right:3px solid var(--k)}
 .kartu2 b{display:block;font:11px var(--m);letter-spacing:2px;text-transform:uppercase}
@@ -641,7 +1037,7 @@ input[type=range]:focus{outline:none}input[type=range]:focus::-webkit-slider-thu
 .preset strong{font:16px/1.2 var(--h);text-transform:uppercase}
 .preset p{margin:0;font-size:14px;line-height:1.5}
 @media (max-width:860px){.preset>div{grid-template-columns:1fr;gap:8px}}
-#log{background:var(--k);color:var(--w);font:12px/1.55 var(--m);padding:12px;height:340px;overflow:auto;white-space:pre-wrap;word-break:break-word}
+#log{background:var(--k);color:var(--w);font:12px/1.55 var(--m);padding:16px;height:460px;overflow:auto;white-space:pre-wrap;word-break:break-word}
 #limit .chip{margin:0 6px 6px 0}
 /* bilah simpan */
 .bilah{position:fixed;left:0;right:0;bottom:0;z-index:30;display:flex;align-items:center;gap:16px;padding:14px 24px;background:var(--w);border-top:5px solid var(--k);transform:translateY(110%);transition:transform .15s}
@@ -653,8 +1049,13 @@ input[type=range]:focus{outline:none}input[type=range]:focus::-webkit-slider-thu
 .segmen.gelap button.pilih{background:var(--w);color:var(--k)}.segmen.gelap button:hover{background:#333}.segmen.gelap button.pilih:hover{background:var(--w)}
 .ind.bhs{min-width:0}
 #kabar{position:fixed;top:96px;left:50%;transform:translateX(-50%);z-index:40;background:var(--k);color:var(--w);font:13px/1.5 var(--m);padding:10px 16px;max-width:560px;display:none}
-@media (max-width:1280px){.rangka{grid-template-columns:200px minmax(0,1fr)}aside{grid-column:1/-1;position:static;border-left:0;border-top:3px solid var(--k);max-height:none}}
-@media (max-width:860px){.rangka{grid-template-columns:1fr}nav{display:none}main{padding:24px 16px 140px}.isi{grid-template-columns:1fr}.bidang{grid-column:1/-1}.kartu4{grid-template-columns:1fr 1fr}.kartu4>div{border-bottom:3px solid var(--k)}.bagian>header{flex-wrap:wrap}.bagian>header p{margin:0;max-width:none;text-align:left}.indikator{display:none}}
+@media (max-width:1100px){.rangka{grid-template-columns:210px minmax(0,1fr)}main{padding:32px 28px 140px}.dua{grid-template-columns:1fr}}
+@media (max-width:860px){.rangka{grid-template-columns:1fr}
+  nav{position:sticky;top:85px;z-index:15;height:auto;display:flex;overflow-x:auto;padding:0;border-right:0;border-bottom:3px solid var(--k);background:var(--w)}
+  nav .grup{display:none}nav a{white-space:nowrap;border-left:0;border-bottom:5px solid transparent}nav a.aktif{border-bottom-color:var(--warn)}
+  main{padding:24px 16px 140px}.judul-hal h1{font-size:34px}.isi{grid-template-columns:1fr}.bidang{grid-column:1/-1}
+  .kartu4{grid-template-columns:1fr 1fr}.kartu4>div{border-bottom:3px solid var(--k)}.bagian>header{flex-wrap:wrap}
+  .bagian>header p{margin:0;max-width:none;text-align:left}.indikator{display:none}}
 </style></head><body>
 <div class="kepala">
   <div class="logo"><img id="logo-img" src="/logo" alt="" onerror="this.remove()"><div>MEGUMI WHISPER<small>CONTROL PANEL</small></div></div>
@@ -669,37 +1070,30 @@ input[type=range]:focus{outline:none}input[type=range]:focus::-webkit-slider-thu
 <div class="rangka">
   <nav id="nav"></nav>
   <main id="utama">
-    <section class="bagian" id="b-ringkasan">
-      <header><i>00</i><h2 data-t="sum">Ringkasan</h2><p data-t="sum_d">Keadaan bot saat ini. Diperbarui tiap 2 detik.</p></header>
-      <div class="kartu4">
-        <div><b data-t="c_brain">Otak</b><strong id="r-otak">-</strong><small id="r-otak2"></small></div>
-        <div><b data-t="c_voice">Suara</b><strong id="r-suara">-</strong><small id="r-suara2"></small></div>
-        <div><b data-t="c_ears">Telinga</b><strong id="r-dengar">-</strong><small id="r-dengar2"></small></div>
-        <div><b data-t="c_limit">Limit</b><strong id="r-limit">-</strong><small id="r-limit2"></small></div>
+    <div class="halaman" id="hal-dashboard">
+      <div class="judul-hal"><small data-t="g_general">General</small><h1 data-t="p_dashboard">Dashboard</h1><p data-t="p_dashboard_d"></p></div>
+      <section class="bagian">
+        <header><h2 data-t="sum">Ringkasan</h2><p data-t="sum_d">Keadaan bot saat ini. Diperbarui tiap 2 detik.</p></header>
+        <div class="kartu4">
+          <div><b data-t="c_brain">Otak</b><strong id="r-otak">-</strong><small id="r-otak2"></small></div>
+          <div><b data-t="c_voice">Suara</b><strong id="r-suara">-</strong><small id="r-suara2"></small></div>
+          <div><b data-t="c_ears">Telinga</b><strong id="r-dengar">-</strong><small id="r-dengar2"></small></div>
+          <div><b data-t="c_limit">Limit</b><strong id="r-limit">-</strong><small id="r-limit2"></small></div>
+        </div>
+        <div class="cek"><b data-t="check">System check</b><div id="cek"></div></div>
+      </section>
+      <div class="dua" id="dash-hidup"></div>
+      <div class="dua">
+        <section class="bagian"><header><h2 data-t="limited">Model kena limit</h2></header><div class="panel-isi"><div id="limit"></div></div></section>
+        <section class="bagian" id="p-biaya"><header><h2>OpenRouter</h2></header><div class="panel-isi">
+          <div class="kartu2"><div><b data-t="or_used">Terpakai</b><strong id="o-pakai">-</strong></div>
+            <div><b data-t="or_left">Sisa batas key</b><strong id="o-sisa">-</strong></div></div>
+          <div class="bantu" id="o-balas"></div></div></section>
       </div>
-      <div class="cek"><b data-t="check">System check</b><div id="cek"></div></div>
-    </section>
+      <section class="bagian"><header><h2>Log</h2><p data-t="log_d"></p></header><div id="log"></div></section>
+    </div>
     <div id="form"></div>
   </main>
-  <aside>
-    <div class="panel"><h3 data-t="test">Tes suara</h3>
-      <label class="judul" for="tes-teks" data-t="sentence">Kalimat</label>
-      <input type="text" id="tes-teks" value="">
-      <label class="judul" for="tes-gaya" style="margin-top:16px" data-t="style">Gaya bicara</label>
-      <input type="text" id="tes-gaya" placeholder="soft, calm, slow">
-      <div class="bantu" data-t="test_d">Opsional, bahasa Inggris. Bot harus sudah !masuk. Memakai jatah suara.</div>
-      <div class="baris"><button class="tbl utama" id="tes" data-t="play">Putar</button></div>
-    </div>
-    <div class="panel"><h3 data-t="limited">Model kena limit</h3><div id="limit"></div></div>
-    <div class="panel" id="p-biaya"><h3>OpenRouter</h3>
-      <div class="kartu2"><div><b data-t="or_used">Terpakai</b><strong id="o-pakai">-</strong></div>
-        <div><b data-t="or_left">Sisa batas key</b><strong id="o-sisa">-</strong></div></div>
-      <div class="bantu" id="o-balas"></div></div>
-    <div class="panel"><h3>Log</h3><div id="log"></div></div>
-    <div class="panel"><h3 data-t="memory">Ingatan</h3>
-      <div class="bantu" style="margin:0 0 12px" data-t="memory_d">Menghapus semua riwayat obrolan dengan semua orang.</div>
-      <button class="tbl bahaya" id="lupa" data-t="forget_all">Hapus semua ingatan</button></div>
-  </aside>
 </div>
 <div class="bilah" id="bilah"><strong id="b-jml">0</strong><span data-t="unsaved">belum disimpan</span>
   <div class="kanan"><button class="tbl kedua" id="batal" data-t="cancel">Batal</button><button class="tbl utama" id="simpan" data-t="save">Simpan</button></div></div>
@@ -732,7 +1126,56 @@ const UI = {
     presets_d: "Fills in recommended settings. Review the orange fields, then Save. Keys, token, personality and model paths are never changed.",
     apply: "Apply", preset_done: n => `Preset "${n}" filled in. Review, then Save.`,
     or_used: "Used", or_left: "Key limit left", or_off: "Not set. Add an OpenRouter key in the Voice section.",
-    or_replies: n => `${n} paid voice replies since the bot started.`, or_nolimit: "no limit"},
+    or_replies: n => `${n} paid voice replies since the bot started.`, or_nolimit: "no limit",
+    g_general: "General", g_character: "About the bot", g_voice: "Speaking", g_listen: "Listening", g_system: "System",
+    p_dashboard: "Dashboard", p_dashboard_d: "Everything at a glance: status, your relationship, what's coming up, its day, limits and the log.",
+    p_presets: "Presets", p_character: "Character", p_human: "Human touch",
+    p_human_d: "Small things that make talking to the bot feel like talking to a real person.",
+    p_memory: "Memory", p_memory_d: "Pick a person, then see how your relationship grows, what it learned, its notes, and its own story.",
+    p_voice: "Voice", p_changer: "Voice changer",
+    p_changer_d: "Changes the voice color with an RVC model, plus extra processing to keep the result stable.",
+    p_conversation: "Conversation", p_ears: "Ears", p_brain: "Brain", p_access: "Access & group", p_discord: "Discord",
+    log_d: "Newest at the bottom.", forget_title: "Delete all memory",
+    notes_run: "Summarize & reflect now", notes_running: "Working...", notes_count: n => n + " messages saved with this person.",
+    growth: "Growth", growth_d: "What the bot has learned about your relationship. Every item has a real quote as proof. Guesses only count after a second proof. Deleted items are never learned again.",
+    growth_level: "Closeness", growth_points: "What it learned", growth_none: "Nothing learned yet. It reflects every ~10 messages, or right away when you correct it.",
+    growth_examples: "Replies they liked (used as style examples)", growth_blocked: "Never learn again", unblock: "Allow again",
+    growth_reset: "Reset growth for this person", growth_reset_confirm: "Reset everything it learned about this person? The never-learn list stays.",
+    growth_delete: "Delete", growth_delete_confirm: "Delete this and never learn it again?", make_sure: "Mark as sure",
+    sure: "SURE", guess_on: "GUESS · PROVEN TWICE", guess_wait: "GUESS · WAITING FOR A 2ND PROOF",
+    they: "They", bot: "Bot", reaction: "Their reaction",
+    j_aturan: "Your rule", j_panggilan: "Nickname", j_lelucon: "Inside joke", j_topik: "Favorite topic", j_kesukaan: "Reply style", j_lain: "Other",
+    lv1: "1 · Just met: polite, a little distant", lv2: "2 · Getting comfortable: relaxed and friendly", lv3: "3 · Close: relaxed, jokes around",
+    lv4: "4 · Very close: warm, open, caring", lv5: "5 · Closest: clingy and very close",
+    story: "About itself", story_d: "Its past, tastes and opinions that it has told you. Shared with everyone, and it always stays consistent with these. One line = one fact. Edit freely.",
+    story_save: "Save life story", story_empty: "Nothing yet. Ask it about its past (school, family, childhood).", story_proof: "Where each fact came from",
+    data_title: "Chat data", data_d: "Export every conversation as JSONL (fine-tuning format), or delete all chat history, notes and growth. The life story is kept.",
+    export_btn: "Export JSONL",
+    p_care: "Care", p_care_d: "Reminders, promises, important dates, messages it sends first, and a softer voice at night.",
+    learn_all: "Learn from the whole history", learn_confirm: "Read every old message with this person in parts of 40 and learn from them (same proof rules). Closeness is recalculated from the start unless it's locked. Uses about 2 brain requests per 40 messages, once. Continue?",
+    learn_progress: (a, b) => `Learning... part ${a} of ${b}`, learn_done: (n, f) => `Done: ${n} changes` + (f ? `, ${f} parts failed (brain busy, try again later)` : ""),
+    learn_last: d => "Whole history learned on " + d + ".", learn_never: "The whole old history hasn't been learned yet. Only recent conversations are.",
+    lock: "Lock closeness", unlock: "Unlock", locked: "LOCKED", locked_d: "stays where you set it", closeness_history: "Closeness changes",
+    radar: "Relationship", radar_d: "Every side is counted from your chats, not guessed by AI.",
+    radar_time: d => "Activity and routine only count messages since " + d + " (older messages have no time).", today: "today",
+    ax_kedekatan: "Closeness", ax_keterbukaan: "Openness", ax_canda: "Laughs", ax_keakraban: "Activity", ax_rutinitas: "Routine", ax_saling_kenal: "Knows you",
+    st_total: "Messages", st_theirs: "From them", st_last: "Last talk",
+    rem_title: "Reminders & promises", rem_d: "Things it will tell you at a set time: your requests and its own promises. Spoken if you're in voice with it, otherwise sent as a DM.",
+    rem_none: "No reminders yet. Try \"remind me at 9pm to drink water\".", rem_done: "DONE", rem_wait: "WAITING", rem_add: "Add a reminder",
+    rem_text_ph: "What it will say, e.g. Time to drink water!", add: "Add",
+    date_title: "Birthdays & important dates", date_d: "Repeats every year. On the day it congratulates you, or sends a DM in the morning.",
+    date_none: "No dates yet. Mention your birthday in a chat, or add it here.", date_done: y => "celebrated " + y, date_add: "Add a date",
+    date_text_ph: "What it is, e.g. Riz's birthday",
+    person: "Person", person_d: n => n + " messages",
+    dash_rel: "Relationship", dash_more: "Details", dash_next: "Coming up", dash_rem: "Reminders & promises",
+    dash_plans: "Will ask how it went", dash_date: "Next important date", dash_day: n => n + "'s day", dash_now: "Now",
+    dash_later: "Later", dash_nothing: "Nothing yet.", dash_whole_day: "The whole day",
+    dash_day_none: "Not planned yet. It's made the first time you talk today.", in_days: d => d === 0 ? "today" : d === 1 ? "tomorrow" : "in " + d + " days",
+    feel: "Feeling", f_none: "calm", f_ngambek: "sulking", f_kesal: "annoyed", f_sedih: "sad", f_senang: "happy",
+    lvl_short: ["", "just met", "getting comfortable", "close", "very close", "closest"], since: m => m < 1 ? "just now" : m < 60 ? m + " min ago" : Math.floor(m / 60) + " h ago",
+    plans: "Will ask how it went", plans_d: "Plans you mentioned (exams, interviews, trips), saved with your own words as proof. After the day passes it asks once how it went.",
+    plans_none: "Nothing yet. Mention a plan, e.g. \"I have an exam tomorrow\".", st_menunggu: "WAITING", st_ditanya: "ASKED", st_lewat: "SKIPPED",
+    dont_ask: "Don't ask", promise: "PROMISE", in_short: "soon", dash_learned: "Recently learned about you"},
   id: {lang: "Bahasa", sum: "Ringkasan", sum_d: "Keadaan bot saat ini. Diperbarui tiap 2 detik.", c_brain: "Otak", c_voice: "Suara",
     c_ears: "Telinga", c_limit: "Limit", test: "Tes suara", sentence: "Kalimat", style: "Gaya bicara",
     test_d: "Opsional, bahasa Inggris. Bot harus sudah !masuk. Memakai jatah suara.", play: "Putar",
@@ -757,25 +1200,74 @@ const UI = {
     presets_d: "Mengisi setelan yang disarankan. Cek kolom oranye, lalu Simpan. Key, token, kepribadian, dan path model tidak pernah diubah.",
     apply: "Pakai", preset_done: n => `Preset "${n}" terisi. Cek dulu, lalu Simpan.`,
     or_used: "Terpakai", or_left: "Sisa batas key", or_off: "Belum diisi. Tambahkan OpenRouter key di bagian Suara.",
-    or_replies: n => `${n} balasan suara berbayar sejak bot dijalankan.`, or_nolimit: "tanpa batas"}
+    or_replies: n => `${n} balasan suara berbayar sejak bot dijalankan.`, or_nolimit: "tanpa batas",
+    g_general: "Umum", g_character: "Tentang bot", g_voice: "Berbicara", g_listen: "Mendengar", g_system: "Sistem",
+    p_dashboard: "Dasbor", p_dashboard_d: "Semua sekilas: status, hubungan kalian, yang akan datang, harinya, limit, dan log.",
+    p_presets: "Preset", p_character: "Karakter", p_human: "Terasa hidup",
+    p_human_d: "Hal-hal kecil yang membuat ngobrol dengan bot terasa seperti ngobrol dengan orang sungguhan.",
+    p_memory: "Ingatan", p_memory_d: "Pilih orangnya, lalu lihat perkembangan hubungan kalian, apa yang dia pelajari, catatannya, dan kisah dirinya.",
+    p_voice: "Suara", p_changer: "Voice changer",
+    p_changer_d: "Mengubah warna suara dengan model RVC, ditambah pengolahan supaya hasilnya stabil.",
+    p_conversation: "Percakapan", p_ears: "Telinga", p_brain: "Otak", p_access: "Akses & grup", p_discord: "Discord",
+    log_d: "Yang terbaru di paling bawah.", forget_title: "Hapus semua ingatan",
+    notes_run: "Ringkas & refleksi sekarang", notes_running: "Sedang diproses...", notes_count: n => n + " pesan tersimpan dengan orang ini.",
+    growth: "Perkembangan", growth_d: "Yang dipelajari bot tentang hubungan kalian. Setiap poin punya kutipan asli sebagai bukti. Dugaan baru berlaku setelah terbukti dua kali. Poin yang dihapus tidak akan dipelajari lagi.",
+    growth_level: "Kedekatan", growth_points: "Yang dipelajari", growth_none: "Belum ada. Dia merenung setiap ~10 pesan, atau langsung saat kamu mengoreksinya.",
+    growth_examples: "Balasan yang dia suka (dipakai sebagai contoh gaya)", growth_blocked: "Jangan dipelajari lagi", unblock: "Izinkan lagi",
+    growth_reset: "Reset perkembangan orang ini", growth_reset_confirm: "Reset semua yang dipelajari tentang orang ini? Daftar jangan-dipelajari tetap ada.",
+    growth_delete: "Hapus", growth_delete_confirm: "Hapus ini dan jangan pernah dipelajari lagi?", make_sure: "Jadikan pasti",
+    sure: "PASTI", guess_on: "DUGAAN · TERBUKTI 2X", guess_wait: "DUGAAN · MENUNGGU BUKTI KEDUA",
+    they: "Dia", bot: "Bot", reaction: "Reaksinya",
+    j_aturan: "Aturan darimu", j_panggilan: "Panggilan", j_lelucon: "Lelucon kalian", j_topik: "Topik favorit", j_kesukaan: "Gaya jawaban", j_lain: "Lainnya",
+    lv1: "1 · Baru kenal: sopan, agak menjaga jarak", lv2: "2 · Mulai akrab: santai dan ramah", lv3: "3 · Akrab: santai, suka bercanda",
+    lv4: "4 · Sangat dekat: hangat, terbuka, perhatian", lv5: "5 · Paling dekat: manja dan akrab sekali",
+    story: "Tentang dirinya", story_d: "Masa lalu, selera, dan pendapat yang pernah dia ceritakan. Berlaku untuk semua orang, dan dia selalu konsisten dengan ini. Satu baris = satu hal. Bebas diedit.",
+    story_save: "Simpan kisah hidup", story_empty: "Belum ada. Coba tanya tentang masa lalunya (sekolah, keluarga, masa kecil).", story_proof: "Asal setiap cerita",
+    data_title: "Data obrolan", data_d: "Ekspor semua obrolan dalam format JSONL (format fine-tuning), atau hapus semua riwayat, catatan, dan perkembangan. Kisah hidupnya tetap disimpan.",
+    export_btn: "Ekspor JSONL",
+    p_care: "Perhatian", p_care_d: "Pengingat, janji, tanggal penting, pesan yang dia kirim duluan, dan suara lebih lembut di malam hari.",
+    learn_all: "Pelajari dari seluruh riwayat", learn_confirm: "Baca semua pesan lama dengan orang ini per 40 pesan dan pelajari (aturan bukti tetap sama). Kedekatan dihitung ulang dari awal kecuali dikunci. Memakai sekitar 2 permintaan otak per 40 pesan, sekali saja. Lanjut?",
+    learn_progress: (a, b) => `Sedang mempelajari... bagian ${a} dari ${b}`, learn_done: (n, f) => `Selesai: ${n} perubahan` + (f ? `, ${f} bagian gagal (otak sibuk, coba lagi nanti)` : ""),
+    learn_last: d => "Seluruh riwayat sudah dipelajari tanggal " + d + ".", learn_never: "Riwayat lama belum dipelajari seluruhnya. Baru obrolan terbaru.",
+    lock: "Kunci kedekatan", unlock: "Buka kunci", locked: "TERKUNCI", locked_d: "tetap di angka pilihanmu", closeness_history: "Riwayat perubahan kedekatan",
+    radar: "Hubungan", radar_d: "Setiap sisi dihitung dari obrolan kalian, bukan tebakan AI.",
+    radar_time: d => "Keakraban dan rutinitas hanya menghitung pesan sejak " + d + " (pesan lama tidak punya waktu).", today: "hari ini",
+    ax_kedekatan: "Kedekatan", ax_keterbukaan: "Keterbukaan", ax_canda: "Canda", ax_keakraban: "Keakraban", ax_rutinitas: "Rutinitas", ax_saling_kenal: "Saling kenal",
+    st_total: "Pesan", st_theirs: "Dari dia", st_last: "Terakhir",
+    rem_title: "Pengingat & janji", rem_d: "Hal yang akan dia sampaikan di waktu tertentu: permintaanmu dan janjinya sendiri. Diucapkan kalau kamu di voice bersamanya, kalau tidak dikirim lewat DM.",
+    rem_none: "Belum ada pengingat. Coba bilang \"ingetin aku jam 9 malam minum air\".", rem_done: "SELESAI", rem_wait: "MENUNGGU", rem_add: "Tambah pengingat",
+    rem_text_ph: "Yang akan dia ucapkan, misalnya Udah jam 9, minum air ya!", add: "Tambah",
+    date_title: "Ulang tahun & tanggal penting", date_d: "Berulang tiap tahun. Di hari itu dia mengucapkan selamat, atau kirim DM pagi hari.",
+    date_none: "Belum ada tanggal. Sebut ulang tahunmu di obrolan, atau tambahkan di sini.", date_done: y => "dirayakan " + y, date_add: "Tambah tanggal",
+    date_text_ph: "Apa itu, misalnya ulang tahun Riz",
+    person: "Orang", person_d: n => n + " pesan",
+    dash_rel: "Hubungan", dash_more: "Detail", dash_next: "Yang akan datang", dash_rem: "Pengingat & janji",
+    dash_plans: "Nanti ditanyakan kabarnya", dash_date: "Tanggal penting berikutnya", dash_day: n => "Harinya " + n, dash_now: "Sekarang",
+    dash_later: "Nanti", dash_nothing: "Belum ada.", dash_whole_day: "Seharian",
+    dash_day_none: "Belum dikarang. Dibuat saat pertama kali ngobrol hari ini.", in_days: d => d === 0 ? "hari ini" : d === 1 ? "besok" : d + " hari lagi",
+    feel: "Perasaan", f_none: "biasa saja", f_ngambek: "ngambek", f_kesal: "kesal", f_sedih: "sedih", f_senang: "senang",
+    lvl_short: ["", "baru kenal", "mulai akrab", "akrab", "sangat dekat", "paling dekat"], since: m => m < 1 ? "barusan" : m < 60 ? m + " menit lalu" : Math.floor(m / 60) + " jam lalu",
+    plans: "Nanti ditanyakan kabarnya", plans_d: "Rencana yang kamu ceritakan (ujian, wawancara, perjalanan), disimpan dengan kata-katamu sendiri sebagai bukti. Setelah harinya lewat, dia menanyakan kabarnya sekali.",
+    plans_none: "Belum ada. Ceritakan rencanamu, misalnya \"besok aku ujian\".", st_menunggu: "MENUNGGU", st_ditanya: "SUDAH DITANYA", st_lewat: "DILEWATI",
+    dont_ask: "Jangan ditanyakan", promise: "JANJI", in_short: "sebentar lagi", dash_learned: "Baru dipelajari tentangmu"}
 };
 /* Preset hanya mengubah setelan perilaku. Key, token, kepribadian, dan path model tidak disentuh. */
 const PRESET = {
-  free: {SPONTAN: "ya", SPONTAN_PERSEN: "50", OR_AKTIF: "tidak", STREAM_SUARA: "tidak", LLM_MODEL: "gemini-3.5-flash-lite,gemini-3.8-flash,gemini-4-hydrogen",
+  free: {SPONTAN: "ya", SPONTAN_PERSEN: "50", OR_AKTIF: "tidak", OR_DULU: "tidak", STREAM_SUARA: "tidak", LLM_MODEL: "gemini-3.5-flash-lite,gemini-3.8-flash,gemini-4-hydrogen",
     SUHU: "0.7", JUMLAH_INGATAN: "20", RINGKAS_INGATAN: "ya", MODEL_DENGAR: "small", TELITI_DENGAR: "3", JEDA_SELESAI: "0.8"},
-  fast: {SPONTAN: "ya", SPONTAN_PERSEN: "80", OR_AKTIF: "ya", STREAM_SUARA: "ya", BISA_DISELA: "ya", LLM_MODEL: "gemini-3.5-flash-lite,gemini-3.8-flash",
-    SUHU: "0.7", JUMLAH_INGATAN: "20", MODEL_DENGAR: "base", ALAT_DENGAR: "cuda", TELITI_DENGAR: "1", JEDA_SELESAI: "0.6",
+  fast: {SPONTAN: "ya", SPONTAN_PERSEN: "80", OR_AKTIF: "ya", OR_DULU: "ya", STREAM_SUARA: "ya", BISA_DISELA: "ya", LLM_MODEL: "gemini-3.5-flash-lite,gemini-3.8-flash",
+    SUHU: "0.7", JUMLAH_INGATAN: "20", MODEL_DENGAR: "base", ALAT_DENGAR: "cuda", TELITI_DENGAR: "1", JEDA_SELESAI: "0.6", JEDA_PINTAR: "ya",
     RVC_F0: "rmvpe", PER_KALIMAT: "tidak", RAPI_MASUK: "ya", RAPI_KELUAR: "ya"},
   balanced: {SPONTAN: "ya", SPONTAN_PERSEN: "70", OR_AKTIF: "ya", STREAM_SUARA: "ya", BISA_DISELA: "ya", SELA_DETIK: "0.6",
     LLM_MODEL: "gemini-3.5-flash-lite,gemini-3.8-flash,gemini-4-hydrogen", SUHU: "0.7", JUMLAH_INGATAN: "30",
-    RINGKAS_INGATAN: "ya", MODEL_DENGAR: "small", ALAT_DENGAR: "cuda", TELITI_DENGAR: "3", JEDA_SELESAI: "0.8",
+    RINGKAS_INGATAN: "ya", MODEL_DENGAR: "small", ALAT_DENGAR: "cuda", TELITI_DENGAR: "3", JEDA_SELESAI: "0.8", JEDA_PINTAR: "ya",
     RVC_F0: "rmvpe", RVC_FILTER: "3", PER_KALIMAT: "tidak", RAPI_MASUK: "ya", RAPI_KELUAR: "ya"},
   quality: {SPONTAN: "ya", SPONTAN_PERSEN: "60", OR_AKTIF: "ya", STREAM_SUARA: "ya", BISA_DISELA: "ya", LLM_MODEL: "gemini-3.8-flash,gemini-3.5-flash-lite,gemini-4-hydrogen",
     SUHU: "0.6", JUMLAH_INGATAN: "50", RINGKAS_INGATAN: "ya", MODEL_DENGAR: "medium", ALAT_DENGAR: "cuda",
-    TELITI_DENGAR: "4", JEDA_SELESAI: "0.9", RVC_F0: "rmvpe+", RVC_FILTER: "5", PER_KALIMAT: "tidak",
+    TELITI_DENGAR: "4", JEDA_SELESAI: "0.9", JEDA_PINTAR: "ya", RVC_F0: "rmvpe+", RVC_FILTER: "5", PER_KALIMAT: "tidak",
     RAPI_MASUK: "ya", RAPI_KELUAR: "ya"},
   nogpu: {SPONTAN: "ya", SPONTAN_PERSEN: "70", STREAM_SUARA: "ya", LLM_MODEL: "gemini-3.5-flash-lite,gemini-3.8-flash,gemini-4-hydrogen", SUHU: "0.7",
-    JUMLAH_INGATAN: "20", MODEL_DENGAR: "base", ALAT_DENGAR: "cpu", TELITI_DENGAR: "2", JEDA_SELESAI: "0.8", RVC_AKTIF: "tidak"},
+    JUMLAH_INGATAN: "20", MODEL_DENGAR: "base", ALAT_DENGAR: "cpu", TELITI_DENGAR: "2", JEDA_SELESAI: "0.8", JEDA_PINTAR: "tidak", RVC_AKTIF: "tidak"},
 };
 const PRESET_TEKS = {
   en: {free: ["Free only", "No spending. Free Gemini voices, then the backup voice. Saves quota by not splitting sentences."],
@@ -794,21 +1286,19 @@ function terapkanPreset(nama) {
   for (const [k, v] of Object.entries(PRESET[nama])) { const c = kontrolSemua[k]; if (c && c.pasang) { c.pasang(v); n++; } }
   cek(); kabar(tr("preset_done", (PRESET_TEKS[bhs] || PRESET_TEKS.en)[nama][0]));
 }
-function bagianPreset(no) {
+function bagianPreset() {
   const teks = PRESET_TEKS[bhs] || PRESET_TEKS.en;
   const grid = el("div", {className: "preset"}, Object.keys(PRESET).map(k => el("div", {},
     el("strong", {textContent: teks[k][0]}), el("p", {textContent: teks[k][1]}),
     el("button", {className: "tbl kedua kecil", type: "button", textContent: tr("apply"), onclick: () => terapkanPreset(k)}))));
-  return el("section", {className: "bagian", id: "b-preset"},
-    el("header", {}, el("i", {textContent: String(no).padStart(2, "0")}), el("h2", {textContent: tr("presets")}),
-      el("p", {textContent: tr("presets_d")})), grid);
+  return el("section", {className: "bagian"}, grid);
 }
 const tr = (k, ...a) => { const v = (UI[bhs] || UI.en)[k]; return typeof v === "function" ? v(...a) : (v ?? k); };
 function terapkanBahasa() {
   document.documentElement.lang = bhs;
   $$("[data-t]").forEach(e => e.textContent = tr(e.dataset.t));
   $$("#bhs button").forEach(b => b.className = b.dataset.b === bhs ? "pilih" : "");
-  const t = $("#tes-teks"); if (!t.value || t.value === UI.en.test_text || t.value === UI.id.test_text) t.value = tr("test_text");
+  $$(".tes-teks").forEach(t => { if (!t.value || t.value === UI.en.test_text || t.value === UI.id.test_text) t.value = tr("test_text"); });
 }
 function el(tag, attr = {}, ...anak) {
   const e = document.createElement(tag);
@@ -867,7 +1357,7 @@ function bidang([kunci, label, jenis, ket, lebar]) {
     el("label", {className: "judul", htmlFor: id, textContent: label}), node, ket ? el("div", {className: "bantu", textContent: ket}) : "");
   return kotak;
 }
-function bagian(no, [id, judul, ket, isi], tambahan) {
+function bagian([id, judul, ket, isi], tambahan, berkepala = true) {
   const grid = el("div", {className: "isi"}, isi.map(bidang));
   if (tambahan) tambahan(grid);
   let kiri = null;
@@ -877,60 +1367,421 @@ function bagian(no, [id, judul, ket, isi], tambahan) {
   });
   if (kiri) kiri.classList.add("penuh");
   return el("section", {className: "bagian", id: "b-" + id},
-    el("header", {}, el("i", {textContent: String(no).padStart(2, "0")}), el("h2", {textContent: judul}), el("p", {textContent: ket})), grid);
+    berkepala ? el("header", {}, el("h2", {textContent: judul}), el("p", {textContent: ket})) : null, grid);
 }
-async function muat() {
-  data = await (await fetch("/api/pengaturan")).json(); awal = {}; bhs = data.bahasa || "en"; terapkanBahasa();
-  const f = $("#form"); f.innerHTML = "";
-  f.append(bagianPreset(1));
-  data.skema.forEach((s, i) => f.append(bagian(i + 2, s, s[0] === "karakter" ? grid => {
+/* ---- halaman ---- */
+const HALAMAN = [
+  ["g_general", "dashboard", null],
+  ["g_general", "presets", ["@preset"]],
+  ["g_character", "character", ["karakter"]],
+  ["g_character", "human", ["hidup_reaksi", "hidup_rasa", "hidup_belajar", "hidup_sadar", "hidup_datang"]],
+  ["g_character", "care", ["@reminders", "@plans", "@dates", "hidup_perhatian", "hidup_malam"]],
+  ["g_character", "memory", ["@orang", "@growth", "@notes", "@story", "ingatan", "@data"]],
+  ["g_voice", "voice", ["suara", "@test"]],
+  ["g_voice", "changer", ["rvc", "optimasi", "@test"]],
+  ["g_listen", "conversation", ["percakapan"]],
+  ["g_listen", "ears", ["telinga"]],
+  ["g_system", "brain", ["otak"]],
+  ["g_system", "access", ["akses"]],
+  ["g_system", "discord", ["discord"]],
+];
+const adaTeks = k => (UI[bhs] || UI.en)[k] !== undefined;
+function tambahanBagian(id) {
+  if (id === "karakter") return grid => {
     const t = el("textarea", {id: "kepribadian", spellcheck: false, value: data.kepribadian});
     t.oninput = cek; t.ambil = () => t.value; kontrolSemua.__kepribadian = t; awal.__kepribadian = t.value;
     grid.append(el("div", {className: "bidang penuh", data: {kunci: "__kepribadian"}},
       el("label", {className: "judul", htmlFor: "kepribadian", textContent: tr("personality")}), t,
       el("div", {className: "bantu", textContent: tr("personality_d")})));
-  } : s[0] === "ingatan" ? grid => {
-    const pilih = el("select", {id: "c-pilih"}), teks = el("textarea", {id: "c-teks", spellcheck: false});
-    teks.style.minHeight = "200px";
-    const simpanBtn = el("button", {className: "tbl kedua kecil", type: "button", textContent: tr("notes_save")});
-    grid.append(el("div", {className: "bidang penuh"}, el("label", {className: "judul", htmlFor: "c-pilih", textContent: tr("notes")}),
-      pilih, el("div", {style: "height:12px"}), teks, el("div", {className: "baris", style: "margin-top:12px"}, simpanBtn),
-      el("div", {className: "bantu", textContent: tr("notes_d")})));
-    let daftar = [];
-    const tampil = () => { const d = daftar.find(x => x.kunci === pilih.value); teks.value = d ? d.catatan : ""; };
-    fetch("/api/catatan").then(r => r.json()).then(d => {
-      daftar = d; pilih.innerHTML = "";
-      if (!d.length) { pilih.append(el("option", {value: "", textContent: tr("notes_none")})); teks.disabled = true; simpanBtn.disabled = true; return; }
-      d.forEach(x => pilih.append(el("option", {value: x.kunci, textContent: x.nama})));
-      tampil();
-    });
-    pilih.onchange = tampil;
-    simpanBtn.onclick = async () => {
-      const h = await kirim("/api/catatan", {kunci: pilih.value, catatan: teks.value});
-      const d = daftar.find(x => x.kunci === pilih.value); if (d) d.catatan = teks.value; kabar(h.pesan);
+  };
+  if (id === "rvc") return grid => grid.append(el("div", {className: "bidang penuh"},
+    el("label", {className: "judul", textContent: tr("reset_title")}),
+    el("button", {className: "tbl kedua kecil", type: "button", textContent: tr("reset_btn"), onclick: resetRvc}),
+    el("div", {className: "bantu", textContent: tr("reset_d")})));
+  return null;
+}
+function kartu(judul, ket, ...isi) {
+  return el("section", {className: "bagian"}, el("header", {}, el("h2", {textContent: judul}), ket ? el("p", {textContent: ket}) : null),
+    el("div", {className: "panel-isi"}, ...isi));
+}
+function kartuTes() {
+  const teks = el("input", {type: "text", className: "tes-teks", value: tr("test_text")});
+  const gaya = el("input", {type: "text", placeholder: "soft, calm, slow"});
+  const tombol = el("button", {className: "tbl utama", type: "button", textContent: tr("play")});
+  tombol.onclick = async () => {
+    tombol.disabled = true;
+    try { kabar((await kirim("/api/tes", {teks: teks.value, gaya: gaya.value})).pesan); }
+    catch (e) { kabar(tr("failed") + e); }
+    tombol.disabled = false;
+  };
+  return kartu(tr("test"), tr("test_d"),
+    el("div", {className: "dua", style: "gap:0 24px"},
+      el("div", {}, el("label", {className: "judul", textContent: tr("sentence")}), teks),
+      el("div", {}, el("label", {className: "judul", textContent: tr("style")}), gaya)),
+    el("div", {className: "baris"}, tombol));
+}
+/* ---- orang yang sedang dilihat (dipakai bersama catatan & perkembangan) ---- */
+let orangAktif = "", dataOrang = [], muatCatatan = () => {}, muatTumbuh = () => {}, muatKisah = () => {}, gantiOrang = k => { orangAktif = k; };
+const kamuKan = t => String(t || "").replace(/^Dia\b/, "Kamu");  // "Dia suka..." -> "Kamu suka..." (kamu = pemilik yang membaca)
+function kartuOrang() {
+  const pilih = el("select", {}), info = el("small", {});
+  const tampil = () => { const d = dataOrang.find(x => x.kunci === orangAktif); info.textContent = d ? tr("person_d", d.pesan) : ""; };
+  pilih.onchange = () => { orangAktif = pilih.value; tampil(); muatCatatan(); muatTumbuh(); };
+  gantiOrang = k => { if (!dataOrang.some(x => x.kunci === k)) return; orangAktif = k; pilih.value = k; tampil(); muatCatatan(); muatTumbuh(); };
+  fetch("/api/catatan").then(r => r.json()).then(d => {
+    dataOrang = d; pilih.innerHTML = "";
+    if (!d.length) { pilih.append(el("option", {value: "", textContent: tr("notes_none")})); muatCatatan(); muatTumbuh(); return; }
+    d.forEach(x => pilih.append(el("option", {value: x.kunci, textContent: x.nama})));
+    const pemilik = String(data.nilai.PEMILIK_ID || "");
+    if (!d.some(x => x.kunci === orangAktif)) orangAktif = d.some(x => x.kunci === pemilik) ? pemilik : d[0].kunci;
+    pilih.value = orangAktif; tampil(); muatCatatan(); muatTumbuh();
+  });
+  return el("div", {className: "pilih-orang"}, el("label", {textContent: tr("person")}), pilih, info);
+}
+function kartuCatatan() {
+  const teks = el("textarea", {spellcheck: false});
+  teks.style.minHeight = "220px";
+  const simpanBtn = el("button", {className: "tbl kedua kecil", type: "button", textContent: tr("notes_save")});
+  const prosesBtn = el("button", {className: "tbl utama", type: "button", textContent: tr("notes_run")});
+  muatCatatan = () => { const d = dataOrang.find(x => x.kunci === orangAktif); teks.value = d ? d.catatan : "";
+    teks.disabled = simpanBtn.disabled = prosesBtn.disabled = !d; teks.placeholder = d ? "" : tr("notes_none"); };
+  simpanBtn.onclick = async () => {
+    const h = await kirim("/api/catatan", {kunci: orangAktif, catatan: teks.value});
+    const d = dataOrang.find(x => x.kunci === orangAktif); if (d) d.catatan = teks.value; kabar(h.pesan);
+  };
+  prosesBtn.onclick = async () => {
+    prosesBtn.disabled = true; prosesBtn.textContent = tr("notes_running");
+    try {
+      const h = await kirim("/api/proses", {kunci: orangAktif});
+      const d = dataOrang.find(x => x.kunci === orangAktif);
+      if (h.catatan !== undefined) { teks.value = h.catatan; if (d) d.catatan = h.catatan; }
+      kabar(h.pesan); muatTumbuh(); muatKisah();
+    } catch (e) { kabar(tr("failed") + e); }
+    prosesBtn.disabled = false; prosesBtn.textContent = tr("notes_run");
+  };
+  return kartu(tr("notes"), tr("notes_d"), teks, el("div", {className: "baris"}, prosesBtn, simpanBtn));
+}
+/* ---- perkembangan (kepribadian yang tumbuh) ---- */
+function tombolKecil(teks, onclick, bahaya) {
+  return el("button", {className: "tbl kecil " + (bahaya ? "bahaya" : "kedua"), type: "button", textContent: teks, onclick});
+}
+function kartuTumbuh() {
+  const isi = el("div", {className: "tumbuh"});
+  const ubah = async (q) => { kabar((await kirim("/api/tumbuh", {kunci: orangAktif, ...q})).pesan); muatTumbuh(); };
+  muatTumbuh = async () => {
+    const kunci = orangAktif;
+    if (!kunci) { isi.innerHTML = ""; isi.append(el("p", {className: "kosong", textContent: tr("notes_none")})); return; }
+    const r = await (await fetch("/api/tumbuh?kunci=" + encodeURIComponent(kunci))).json().catch(() => null);
+    if (!r || kunci !== orangAktif) return;
+    const d = r.data; isi.innerHTML = "";
+    const kiri = el("div", {}), kanan = el("div", {});
+    isi.append(el("div", {className: "tumbuh-grid"}, kiri, kanan));
+    // kiri: grafik heksagon + belajar dari seluruh riwayat
+    const wadahRadar = el("div", {className: "radar-wadah"});
+    kiri.append(wadahRadar);
+    fetch("/api/statistik?kunci=" + encodeURIComponent(kunci)).then(x => x.json()).then(s => gambarRadar(wadahRadar, s)).catch(() => {});
+    const progres = el("div", {className: "bantu"});
+    const tombolSemua = el("button", {className: "tbl utama", type: "button", textContent: tr("learn_all")});
+    const pantau = async () => {
+      const p = await (await fetch("/api/belajar?kunci=" + encodeURIComponent(kunci))).json().catch(() => ({}));
+      if (p.jalan) { tombolSemua.disabled = true; progres.textContent = tr("learn_progress", p.bagian, p.dari); setTimeout(pantau, 2000); }
+      else { tombolSemua.disabled = false; if (p.dari) progres.textContent = tr("learn_done", p.perubahan, p.gagal); }
     };
-  } : s[0] === "rvc" ? grid => grid.append(el("div", {className: "bidang penuh"},
-      el("label", {className: "judul", textContent: tr("reset_title")}),
-      el("button", {className: "tbl kedua kecil", type: "button", textContent: tr("reset_btn"), onclick: resetRvc}),
-      el("div", {className: "bantu", textContent: tr("reset_d")}))) : null)));
-  const nav = $("#nav"); nav.innerHTML = "";
-  [["ringkasan", tr("sum")], ["preset", tr("presets")], ...data.skema.map(s => [s[0], s[1]])].forEach(([id, j], i) =>
-    nav.append(el("a", {href: "#b-" + id, data: {id}}, el("i", {textContent: String(i).padStart(2, "0")}), j)));
-  cek(); amati();
+    tombolSemua.onclick = async () => {
+      if (!confirm(tr("learn_confirm"))) return;
+      kabar((await kirim("/api/belajar", {kunci})).pesan); setTimeout(pantau, 500);
+    };
+    kiri.append(el("div", {className: "baris"}, tombolSemua), progres,
+      el("div", {className: "bantu", textContent: d.semua_dipelajari ? tr("learn_last", d.semua_dipelajari) : tr("learn_never")}));
+    pantau();
+    // kanan: tingkat kedekatan
+    const lv = el("div", {className: "segmen"});
+    [1, 2, 3, 4, 5].forEach(n => lv.append(el("button", {type: "button", textContent: n,
+      className: n === d.kedekatan ? "pilih" : "", onclick: () => ubah({aksi: "kedekatan", nilai: n})})));
+    kanan.append(el("label", {className: "sub", textContent: tr("growth_level")}),
+      el("div", {className: "baris", style: "margin-top:0;align-items:center"}, lv,
+        tombolKecil(d.kunci_kedekatan ? tr("unlock") : tr("lock"), () => ubah({aksi: "kunci"})),
+        d.kunci_kedekatan ? el("span", {className: "chip warn", textContent: tr("locked")}) : null),
+      el("div", {className: "bantu", textContent: tr("lv" + d.kedekatan) + (d.kunci_kedekatan ? " · " + tr("locked_d") : "")}));
+    if (d.kedekatan_riwayat && d.kedekatan_riwayat.length)
+      kanan.append(el("details", {style: "margin-top:10px"}, el("summary", {textContent: tr("closeness_history")}),
+        el("ul", {}, d.kedekatan_riwayat.slice(-10).map(x => el("li", {textContent: x.dari + " → " + x.ke + " · “" + x.kutipan + "” · " + x.tanggal})))));
+    // poin yang dipelajari
+    kanan.append(el("label", {className: "sub", textContent: tr("growth_points")}));
+    if (!d.poin.length) kanan.append(el("p", {className: "kosong", textContent: tr("growth_none")}));
+    d.poin.forEach(p => {
+      const status = p.kepastian === "pasti" ? ["ok", tr("sure")] : p.aktif ? ["ok", tr("guess_on")] : ["warn", tr("guess_wait")];
+      const aksi = el("div", {className: "aksi"});
+      if (p.kepastian !== "pasti") aksi.append(tombolKecil(tr("make_sure"), () => ubah({aksi: "pasti", id: p.id})));
+      aksi.append(tombolKecil(tr("growth_delete"), () => { if (confirm(tr("growth_delete_confirm"))) ubah({aksi: "hapus", id: p.id}); }, true));
+      kanan.append(el("div", {className: "poin"},
+        el("div", {className: "poin-kepala"},
+          el("div", {className: "judul-p"}, el("span", {className: "chip " + status[0], textContent: status[1]}), " ",
+            el("span", {className: "chip", textContent: tr("j_" + p.jenis)}), el("strong", {textContent: kamuKan(p.isi)})), aksi),
+        el("ul", {}, p.bukti.map(x => el("li", {textContent: "“" + x.kutipan + "” · " + x.tanggal})))));
+    });
+    // contoh gaya
+    if (d.contoh.length) {
+      kanan.append(el("label", {className: "sub", textContent: tr("growth_examples")}));
+      d.contoh.forEach((c, i) => kanan.append(el("div", {className: "poin"},
+        el("div", {className: "poin-kepala"}, el("div", {className: "judul-p"},
+          el("div", {className: "bantu", style: "margin-top:0", textContent: (c.dia ? tr("they") + ": " + c.dia + "  →  " : "") + tr("bot") + ": " + c.kamu}),
+          el("div", {className: "bantu", textContent: tr("reaction") + ": " + c.reaksi + " · " + c.tanggal})),
+          el("div", {className: "aksi"}, tombolKecil(tr("growth_delete"), () => ubah({aksi: "hapus_contoh", i})))))));
+    }
+    // daftar blokir
+    if (r.blokir.length) {
+      kanan.append(el("label", {className: "sub", textContent: tr("growth_blocked")}),
+        el("div", {className: "daftar"}, r.blokir.map((x, i) => el("div", {},
+          el("div", {className: "utama-d"}, el("small", {textContent: kamuKan(x)})),
+          el("div", {className: "aksi"}, tombolKecil(tr("unblock"), () => ubah({aksi: "buka_blokir", i})))))));
+    }
+    kanan.append(el("div", {className: "baris", style: "margin-top:24px"},
+      tombolKecil(tr("growth_reset"), () => { if (confirm(tr("growth_reset_confirm"))) ubah({aksi: "reset"}); }, true)));
+  };
+  return kartu(tr("growth"), tr("growth_d"), isi);
+}
+/* ---- grafik heksagon ---- */
+function gambarRadar(wadah, s, ringkas) {
+  const ns = "http://www.w3.org/2000/svg", L = 560, T = 360, cx = L / 2, cy = T / 2, R = 112;
+  const svg = document.createElementNS(ns, "svg");
+  svg.setAttribute("viewBox", `0 0 ${L} ${T}`); svg.setAttribute("class", "radar");
+  const titik = (i, r) => { const a = -Math.PI / 2 + i * Math.PI / 3; return [cx + r * Math.cos(a), cy + r * Math.sin(a)]; };
+  const buat = (tag, atr) => { const e = document.createElementNS(ns, tag); for (const k in atr) e.setAttribute(k, atr[k]); svg.append(e); return e; };
+  [0.25, 0.5, 0.75, 1].forEach(f => buat("polygon", {points: [0, 1, 2, 3, 4, 5].map(i => titik(i, R * f).join(",")).join(" "),
+    fill: "none", stroke: f === 1 ? "#000" : "#CCCCCC", "stroke-width": f === 1 ? 3 : 1}));
+  [0, 1, 2, 3, 4, 5].forEach(i => buat("line", {x1: cx, y1: cy, x2: titik(i, R)[0], y2: titik(i, R)[1], stroke: "#CCCCCC", "stroke-width": 1}));
+  const nilai = s.sisi.map(x => Math.max(0.04, x[1] / 100));
+  buat("polygon", {points: nilai.map((v, i) => titik(i, R * v).join(",")).join(" "), fill: "rgba(255,165,0,0.35)", stroke: "#000", "stroke-width": 3});
+  nilai.forEach((v, i) => buat("rect", {x: titik(i, R * v)[0] - 4, y: titik(i, R * v)[1] - 4, width: 8, height: 8, fill: "#000"}));
+  s.sisi.forEach(([nama, v], i) => {
+    const [x, y] = titik(i, R + 26);
+    const anchor = Math.abs(x - cx) < 5 ? "middle" : x > cx ? "start" : "end";
+    const atas = i === 0 ? -14 : i === 3 ? 8 : -6;  // label atas/bawah tidak menabrak garis
+    const nm = buat("text", {x, y: y + atas, "text-anchor": anchor, class: "radar-label"});
+    nm.textContent = tr("ax_" + nama);
+    const nl = buat("text", {x, y: y + atas + 18, "text-anchor": anchor, class: "radar-nilai"});
+    nl.textContent = v;
+  });
+  const info = el("div", {className: "radar-info"},
+    el("div", {}, el("b", {textContent: tr("st_total")}), el("strong", {textContent: s.total})),
+    el("div", {}, el("b", {textContent: tr("st_theirs")}), el("strong", {textContent: s.pesan_dia})),
+    el("div", {}, el("b", {textContent: tr("st_last")}), el("strong", {textContent: s.terakhir ? new Date(s.terakhir * 1000).toLocaleDateString() : "-"})));
+  const ket = el("div", {className: "bantu", textContent: tr("radar_d") + (s.tanpa_waktu ? " " + tr("radar_time", s.waktu_sejak ? new Date(s.waktu_sejak * 1000).toLocaleDateString() : tr("today")) : "")});
+  wadah.innerHTML = "";
+  if (ringkas) { svg.style.maxWidth = "460px"; svg.style.margin = "0 auto"; wadah.append(svg); return; }
+  wadah.append(el("label", {className: "sub", textContent: tr("radar")}), svg, info, ket);
+}
+/* ---- pengingat, rencana & tanggal penting ---- */
+let muatPengingat = () => {}, muatTanggal = () => {}, muatRencana = () => {};
+async function daftarOrang() {
+  const d = await (await fetch("/api/catatan")).json().catch(() => []);
+  return d.filter(x => /^\d+$/.test(x.kunci));
+}
+function pilihOrang() {
+  const p = el("select", {});
+  daftarOrang().then(d => { d.forEach(x => p.append(el("option", {value: x.kunci, textContent: x.nama})));
+    const pemilik = String(data.nilai.PEMILIK_ID || ""); if (d.some(x => x.kunci === pemilik)) p.value = pemilik; });
+  return p;
+}
+const waktuPendek = w => new Date(w * 1000).toLocaleString([], {dateStyle: "medium", timeStyle: "short"});
+function barisDaftar(chip, judul, kecil, ...aksi) {
+  return el("div", {}, chip, el("div", {className: "utama-d"}, el("strong", {textContent: judul}), kecil ? el("small", {textContent: kecil}) : null),
+    aksi.length ? el("div", {className: "aksi"}, ...aksi) : null);
+}
+function kartuPengingat() {
+  const isi = el("div", {});
+  muatPengingat = async () => {
+    const d = await (await fetch("/api/pengingat")).json().catch(() => []);
+    isi.innerHTML = "";
+    if (!d.length) { isi.append(el("p", {className: "kosong", textContent: tr("rem_none")})); return; }
+    isi.append(el("div", {className: "daftar"}, d.map(r => barisDaftar(
+      el("span", {className: "chip " + (r.selesai ? (r.hasil === "terlewat" || r.hasil === "gagal" ? "warn" : "ok") : "def"),
+        textContent: r.selesai ? tr("rem_done") + (r.hasil ? " · " + r.hasil : "") : (r.janji ? tr("promise") : tr("rem_wait"))}),
+      waktuPendek(r.waktu) + " · " + r.nama, "“" + r.isi + "”",
+      tombolKecil(tr("growth_delete"), async () => { kabar((await kirim("/api/pengingat", {aksi: "hapus", id: r.id})).pesan); muatPengingat(); })))));
+  };
+  const orang = pilihOrang(), waktu = el("input", {type: "datetime-local"}), teks = el("input", {type: "text", placeholder: tr("rem_text_ph")});
+  const tambah = el("button", {className: "tbl utama", type: "button", textContent: tr("add"), onclick: async () => {
+    kabar((await kirim("/api/pengingat", {aksi: "tambah", user_id: orang.value, waktu: waktu.value, isi: teks.value})).pesan);
+    teks.value = ""; muatPengingat(); }});
+  muatPengingat();
+  return kartu(tr("rem_title"), tr("rem_d"), isi,
+    el("label", {className: "sub", textContent: tr("rem_add")}), el("div", {className: "form4"}, orang, waktu, teks, tambah));
+}
+function kartuRencana() {
+  const isi = el("div", {});
+  muatRencana = async () => {
+    const d = await (await fetch("/api/rencana")).json().catch(() => []);
+    isi.innerHTML = "";
+    if (!d.length) { isi.append(el("p", {className: "kosong", textContent: tr("plans_none")})); return; }
+    isi.append(el("div", {className: "daftar"}, d.map(x => {
+      const aksi = [];
+      if (x.status === "menunggu") aksi.push(tombolKecil(tr("dont_ask"), async () => { kabar((await kirim("/api/rencana", {aksi: "selesai", kunci: x.kunci, id: x.id})).pesan); muatRencana(); }));
+      aksi.push(tombolKecil(tr("growth_delete"), async () => { kabar((await kirim("/api/rencana", {aksi: "hapus", kunci: x.kunci, id: x.id})).pesan); muatRencana(); }, true));
+      return barisDaftar(el("span", {className: "chip " + (x.status === "menunggu" ? "def" : x.status === "ditanya" ? "ok" : "warn"), textContent: tr("st_" + x.status)}),
+        x.tgl.split("-").reverse().join("/") + " · " + kamuKan(x.isi) + " · " + x.nama, "“" + x.kutipan + "”", ...aksi);
+    })));
+  };
+  muatRencana();
+  return kartu(tr("plans"), tr("plans_d"), isi);
+}
+function kartuTanggal() {
+  const isi = el("div", {});
+  muatTanggal = async () => {
+    const d = await (await fetch("/api/tanggal")).json().catch(() => []);
+    isi.innerHTML = "";
+    if (!d.length) { isi.append(el("p", {className: "kosong", textContent: tr("date_none")})); return; }
+    isi.append(el("div", {className: "daftar"}, d.map(x => barisDaftar(
+      x.dirayakan ? el("span", {className: "chip ok", textContent: tr("date_done", x.dirayakan)}) : null,
+      x.tgl.split("-").reverse().join("/") + " · " + x.isi, x.nama,
+      tombolKecil(tr("growth_delete"), async () => { kabar((await kirim("/api/tanggal", {aksi: "hapus", id: x.id})).pesan); muatTanggal(); })))));
+  };
+  const orang = pilihOrang(), tgl = el("input", {type: "date"}), teks = el("input", {type: "text", placeholder: tr("date_text_ph")});
+  const tambah = el("button", {className: "tbl utama", type: "button", textContent: tr("add"), onclick: async () => {
+    if (!tgl.value) return; kabar((await kirim("/api/tanggal", {aksi: "tambah", user_id: orang.value, tgl: tgl.value.slice(5), isi: teks.value})).pesan);
+    teks.value = ""; muatTanggal(); }});
+  muatTanggal();
+  return kartu(tr("date_title"), tr("date_d"), isi,
+    el("label", {className: "sub", textContent: tr("date_add")}), el("div", {className: "form4"}, orang, tgl, teks, tambah));
+}
+/* ---- dashboard: hubungan & yang akan datang ---- */
+let dashKunci = "";
+async function muatDash() {
+  const w = $("#dash-hidup"); if (!w) return;
+  const r = await (await fetch("/api/ringkas?kunci=" + encodeURIComponent(dashKunci))).json().catch(() => null);
+  if (!r) return;
+  dashKunci = r.kunci; w.innerHTML = "";
+  // Hubungan
+  const kanan = el("div", {className: "kanan-h"});
+  if (r.orang.length > 1) {
+    const p = el("select", {}); r.orang.forEach(o => p.append(el("option", {value: o.kunci, textContent: o.nama})));
+    p.value = r.kunci; p.onchange = () => { dashKunci = p.value; muatDash(); }; kanan.append(p);
+  }
+  kanan.append(el("a", {className: "tbl kedua kecil", href: "#memory", textContent: tr("dash_more"),
+    style: "display:inline-flex;align-items:center;text-decoration:none", onclick: () => gantiOrang(r.kunci)}));
+  const radar = el("div", {className: "panel-isi", style: "padding:8px 24px 0"});
+  const hub = el("section", {className: "bagian"}, el("header", {}, el("h2", {textContent: tr("dash_rel")}), kanan), radar);
+  if (r.statistik) {
+    gambarRadar(radar, r.statistik, true);
+    const f = r.perasaan, menit = f ? Math.floor((r.waktu - f.sejak) / 60) : 0;
+    hub.append(el("div", {className: "lvl"},
+      el("div", {}, el("b", {textContent: tr("growth_level")}), el("strong", {textContent: r.kedekatan + "/5"}), el("small", {className: "bantu", textContent: " " + tr("lvl_short")[r.kedekatan]})),
+      el("div", {}, el("b", {textContent: tr("feel")}), el("span", {className: "chip " + (f ? (f.rasa === "senang" ? "ok" : "warn") : "def"),
+        textContent: f ? tr("f_" + f.rasa) + " · " + tr("since", menit) : tr("f_none")}),
+        f && f.alasan ? el("div", {className: "bantu", textContent: "“" + f.alasan + "”"}) : null),
+      el("div", {}, el("b", {textContent: tr("st_total")}), el("strong", {textContent: r.statistik.total}))));
+    hub.append(el("div", {className: "panel-isi", style: "border-top:3px solid #000"},
+      el("label", {className: "sub", textContent: tr("dash_learned")}),
+      (r.poin || []).length ? el("div", {className: "daftar"}, r.poin.map(p => barisDaftar(
+        el("span", {className: "chip " + (p.pasti ? "ok" : "def"), textContent: tr("j_" + p.jenis)}), kamuKan(p.isi), null)))
+        : el("p", {className: "kosong", textContent: tr("growth_none")})));
+  } else radar.append(el("p", {className: "kosong", textContent: tr("notes_none")}));
+  // Yang akan datang
+  const badan = el("div", {className: "panel-isi"});
+  const daftar = (judul, isi) => { badan.append(el("label", {className: "sub", textContent: judul}),
+    isi.length ? el("div", {className: "daftar"}, isi) : el("p", {className: "kosong", textContent: tr("dash_nothing")})); };
+  daftar(tr("dash_rem"), r.pengingat.map(x => barisDaftar(el("span", {className: "chip def", textContent: x.janji ? tr("promise") : tr("rem_wait")}),
+    x.waktu - r.waktu < 3600 ? new Date(x.waktu * 1000).toLocaleTimeString([], {timeStyle: "short"}) : waktuPendek(x.waktu), "“" + x.isi + "”")));
+  daftar(tr("dash_plans"), r.rencana.map(x => barisDaftar(null, x.tgl.split("-").reverse().join("/") + " · " + kamuKan(x.isi), "“" + x.kutipan + "”")));
+  daftar(tr("dash_date"), r.tanggal ? [barisDaftar(el("span", {className: "chip def", textContent: tr("in_days", r.tanggal.hari)}),
+    r.tanggal.tgl.split("-").reverse().join("/") + " · " + r.tanggal.isi, null)] : []);
+  badan.append(el("label", {className: "sub", textContent: tr("dash_day", r.bot)}));
+  if (r.hari) {
+    const jam = r.hari.jam, j = r.hari.jadwal, lewat = j.filter(x => x.jam.padStart(5, "0") <= jam), nanti = j.filter(x => x.jam.padStart(5, "0") > jam);
+    const kini = lewat[lewat.length - 1];
+    badan.append(el("div", {className: "daftar"},
+      kini ? barisDaftar(el("span", {className: "chip ok", textContent: tr("dash_now")}), kini.jam + " · " + kini.kegiatan, null) : null,
+      nanti[0] ? barisDaftar(el("span", {className: "chip def", textContent: tr("dash_later")}), nanti[0].jam + " · " + nanti[0].kegiatan, null) : null),
+      el("details", {style: "margin-top:10px"}, el("summary", {textContent: tr("dash_whole_day")}),
+        el("ul", {}, j.map(x => el("li", {textContent: x.jam + " · " + x.kegiatan})))));
+  } else badan.append(el("p", {className: "kosong", textContent: tr("dash_day_none")}));
+  const akan = el("section", {className: "bagian"}, el("header", {}, el("h2", {textContent: tr("dash_next")}),
+    el("div", {className: "kanan-h"}, el("a", {className: "tbl kedua kecil", href: "#care", textContent: tr("dash_more"),
+      style: "display:inline-flex;align-items:center;text-decoration:none"}))), badan);
+  w.append(hub, akan);
+}
+/* ---- kisah hidup ---- */
+function kartuKisah() {
+  const teks = el("textarea", {spellcheck: false, placeholder: tr("story_empty")}); teks.style.minHeight = "220px";
+  const simpanBtn = el("button", {className: "tbl kedua kecil", type: "button", textContent: tr("story_save")});
+  const bukti = el("details", {}, el("summary", {textContent: tr("story_proof")}), el("ul", {}));
+  muatKisah = async () => {
+    const d = await (await fetch("/api/kisah")).json();
+    teks.value = d.map(k => "- " + k.isi).join("\n");
+    bukti.querySelector("ul").innerHTML = "";
+    d.forEach(k => bukti.querySelector("ul").append(el("li", {textContent: k.isi + (k.kutipan ? "  \u2190 \u201C" + k.kutipan + "\u201D" : "") + " \u00B7 " + k.tanggal})));
+  };
+  simpanBtn.onclick = async () => { kabar((await kirim("/api/kisah", {teks: teks.value})).pesan); muatKisah(); };
+  muatKisah();
+  return kartu(tr("story"), tr("story_d"), teks, el("div", {className: "baris"}, simpanBtn), el("div", {style: "height:12px"}), bukti);
+}
+/* ---- data obrolan ---- */
+function kartuData() {
+  const ekspor = el("a", {className: "tbl kedua", href: "/api/ekspor", textContent: tr("export_btn")});
+  ekspor.style.display = "inline-flex"; ekspor.style.alignItems = "center"; ekspor.style.textDecoration = "none";
+  const hapus = el("button", {className: "tbl bahaya", type: "button", textContent: tr("forget_all")});
+  hapus.onclick = async () => { if (confirm(tr("forget_confirm"))) kabar((await kirim("/api/lupa")).pesan); };
+  return kartu(tr("data_title"), tr("data_d"), el("div", {className: "baris"}, ekspor, hapus));
+}
+function buatHalaman([grup, id, isi]) {
+  const skema = Object.fromEntries(data.skema.map(s => [s[0], s]));
+  const bagianSkema = isi.filter(x => skema[x]);
+  const judulHal = tr("p_" + id);
+  // Kepala kartu hanya kalau halaman punya beberapa bagian, dan judulnya tidak sama dengan judul halaman
+  const pakaiKepala = s => isi.length > 1 && s[1].toLowerCase() !== judulHal.toLowerCase();
+  const ket = adaTeks("p_" + id + "_d") ? tr("p_" + id + "_d") : id === "presets" ? tr("presets_d")
+    : bagianSkema.length ? skema[bagianSkema[0]][2] : "";
+  const h = el("div", {className: "halaman", id: "hal-" + id},
+    el("div", {className: "judul-hal"}, el("small", {textContent: tr(grup)}), el("h1", {textContent: judulHal}),
+      ket ? el("p", {textContent: ket}) : null));
+  isi.forEach(x => {
+    if (x === "@preset") h.append(bagianPreset());
+    else if (x === "@test") h.append(kartuTes());
+    else if (x === "@notes") h.append(kartuCatatan());
+    else if (x === "@growth") h.append(kartuTumbuh());
+    else if (x === "@story") h.append(kartuKisah());
+    else if (x === "@data") h.append(kartuData());
+    else if (x === "@reminders") h.append(kartuPengingat());
+    else if (x === "@dates") h.append(kartuTanggal());
+    else if (x === "@plans") h.append(kartuRencana());
+    else if (x === "@orang") h.append(kartuOrang());
+    else if (skema[x]) h.append(bagian(skema[x], tambahanBagian(x), pakaiKepala(skema[x])));
+  });
+  return h;
+}
+function buatNav() {
+  const nav = $("#nav"); nav.innerHTML = ""; let grupLama = "";
+  HALAMAN.forEach(([grup, id]) => {
+    if (grup !== grupLama) { nav.append(el("div", {className: "grup", textContent: tr(grup)})); grupLama = grup; }
+    const l = el("b", {className: "lencana"}); l.hidden = true;
+    nav.append(el("a", {href: "#" + id, data: {h: id}}, el("span", {textContent: tr("p_" + id)}), l));
+  });
+}
+function buka(id) {
+  if (!document.getElementById("hal-" + id)) id = "dashboard";
+  $$(".halaman").forEach(h => h.classList.toggle("tampil", h.id === "hal-" + id));
+  $$("#nav a").forEach(a => a.classList.toggle("aktif", a.dataset.h === id));
+}
+window.addEventListener("hashchange", () => { buka(location.hash.slice(1)); window.scrollTo(0, 0); });
+async function muat() {
+  data = await (await fetch("/api/pengaturan")).json(); awal = {}; bhs = data.bahasa || "en"; terapkanBahasa();
+  for (const k in kontrolSemua) delete kontrolSemua[k];
+  const f = $("#form"); f.innerHTML = "";
+  HALAMAN.filter(h => h[2]).forEach(h => f.append(buatHalaman(h)));
+  buatNav(); buka(location.hash.slice(1)); cek(); muatDash();
 }
 function ubahan() {
   const n = {}; for (const [k, c] of Object.entries(kontrolSemua)) { const v = c.ambil(); if (v !== awal[k]) n[k] = v; } return n;
 }
 function cek() {
-  const n = ubahan(), j = Object.keys(n).length;
-  $$(".bidang[data-kunci]").forEach(b => b.classList.toggle("ubah", b.dataset.kunci in n));
+  const n = ubahan(), j = Object.keys(n).length, per = {};
+  $$(".bidang[data-kunci]").forEach(b => {
+    const u = b.dataset.kunci in n; b.classList.toggle("ubah", u);
+    if (u) { const h = b.closest(".halaman").id.slice(4); per[h] = (per[h] || 0) + 1; }
+  });
+  $$("#nav a").forEach(a => { const l = a.querySelector(".lencana"), c = per[a.dataset.h] || 0; l.textContent = c; l.hidden = !c; });
   $("#b-jml").textContent = tr("changes", j); $("#bilah").classList.toggle("tampil", j > 0);
-}
-function amati() {
-  const io = new IntersectionObserver(es => es.forEach(e => { if (e.isIntersecting) {
-    const id = e.target.id.slice(2); $$("#nav a").forEach(a => a.classList.toggle("aktif", a.dataset.id === id)); } }),
-    {rootMargin: "-90px 0px -60% 0px"});
-  $$(".bagian").forEach(s => io.observe(s));
 }
 async function kirim(url, isi) {
   const r = await fetch(url, {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(isi || {})});
@@ -949,13 +1800,6 @@ async function resetRvc() {
   if (!confirm(tr("reset_confirm"))) return;
   kabar((await kirim("/api/reset_rvc")).pesan); await muat();
 }
-$("#tes").onclick = async () => {
-  $("#tes").disabled = true;
-  try { kabar((await kirim("/api/tes", {teks: $("#tes-teks").value, gaya: $("#tes-gaya").value})).pesan); }
-  catch (e) { kabar(tr("failed") + e); }
-  $("#tes").disabled = false;
-};
-$("#lupa").onclick = async () => { if (confirm(tr("forget_confirm"))) kabar((await kirim("/api/lupa")).pesan); };
 $$("#bhs button").forEach(b => b.onclick = async () => {
   if (b.dataset.b === bhs) return;
   await kirim("/api/pengaturan", {nilai: {BAHASA_UI: b.dataset.b}}); await muat(); status(); cekSistem();
@@ -963,9 +1807,12 @@ $$("#bhs button").forEach(b => b.onclick = async () => {
 window.addEventListener("beforeunload", e => { if (Object.keys(ubahan()).length) e.preventDefault(); });
 
 function ind(id, teks, kelas) { const d = $(id); d.className = "ind " + (kelas || ""); d.querySelector("em").textContent = teks; }
+let versiBelajar = null;
 async function status() {
   try {
     const s = await (await fetch("/api/status")).json();
+    if (versiBelajar !== null && s.belajar !== versiBelajar) { muatTumbuh(); muatKisah(); muatPengingat(); muatTanggal(); muatRencana(); muatDash(); }
+    versiBelajar = s.belajar;
     ind("#i-bot", s.bot ? s.bot.split("#")[0] : tr("connecting"), s.bot ? "on" : "warn");
     ind("#i-voice", s.voice[0] || tr("not_voice"), s.voice.length ? "on" : "");
     ind("#i-rvc", s.sibuk ? tr("loading") : s.rvc_nyala ? tr("on") : s.rvc ? tr("disabled") : tr("off"), s.sibuk ? "warn" : s.rvc_nyala ? "on" : "");
@@ -1000,6 +1847,6 @@ async function biaya() {
     $("#o-balas").textContent = d.aktif ? tr("or_replies", d.balasan) : tr("or_off");
   } catch (e) {}
 }
-muat(); status(); biaya(); cekSistem(); setInterval(status, 2000); setInterval(biaya, 30000); setInterval(cekSistem, 15000);
+muat(); status(); biaya(); cekSistem(); setInterval(status, 2000); setInterval(biaya, 30000); setInterval(muatDash, 20000); setInterval(cekSistem, 15000);
 </script></body></html>
 """
